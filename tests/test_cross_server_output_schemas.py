@@ -92,6 +92,9 @@ EXPECTED_NAMED_OUTPUTS = {
         "list_artifact_sessions": "ProfileArtifactSessionListResult",
         "load_model": "ModelLoadResult",
         "inspect_model": "ModelInspectionResult",
+        "load_profile": "ProfileLoadResult",
+        "list_profiles": "ProfileListResult",
+        "inspect_profile": "ProfileInspectionResult",
         "list_generated_files": "ProfileArtifactFileListResult",
         "clean_generated_files": "ProfileArtifactCleanupResult",
     },
@@ -127,7 +130,7 @@ EXPECTED_TOOL_COUNTS = {
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
-    "PROFILE": 9,
+    "PROFILE": 12,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {

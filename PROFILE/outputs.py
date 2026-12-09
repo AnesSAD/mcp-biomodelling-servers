@@ -22,6 +22,7 @@ class ProfileSessionSummary(ActiveSessionSummary):
     has_model: bool
     node_count: int = Field(ge=0)
     model_revision: str | None = None
+    profile_count: int = Field(ge=0)
 
 
 class ProfileSessionListResult(StructuredOutputModel):
@@ -125,3 +126,115 @@ class ModelInspectionResult(StructuredOutputModel):
     offset: int = Field(ge=0)
     returned: int = Field(ge=0)
     nodes: list[NodeDetail]
+
+
+PROFILE_KIND = Literal["mutants", "init_cond", "rates_basic", "rates_advanced"]
+LIST_LIMIT = 100
+
+
+class ProfileSummary(StructuredOutputModel):
+    """One loaded profile."""
+
+    name: str
+    kind: PROFILE_KIND
+    profile_hash: str = Field(description="SHA-256 of the kind and the node-level values; identifies the data.")
+    patient_count: int = Field(ge=0)
+    node_count: int = Field(ge=0, description="Model nodes that have a column in this profile.")
+    source_column_count: int = Field(ge=0, description="Columns in the CSV (genes or nodes).")
+    aggregation: Literal["none", "mean", "agreement"] = Field(
+        description="How gene columns became node columns: none (columns were nodes), mean, or "
+        "agreement (all genes 0, or all 1, else missing)."
+    )
+    ignored_column_count: int = Field(ge=0)
+    zero_coverage_patient_count: int = Field(ge=0)
+
+
+class CoverageSummary(StructuredOutputModel):
+    """Per-patient coverage: non-missing values that will change the model for this kind."""
+
+    minimum: int = Field(ge=0)
+    median: float = Field(ge=0)
+    maximum: int = Field(ge=0)
+    zero_coverage_patients: NameList = Field(
+        description="Patients with no usable value; they would be identical to the generic model."
+    )
+
+
+class UnknownColumn(StructuredOutputModel):
+    column: str
+    suggestions: list[str] = Field(description="Close names (e.g. a case mismatch); may be empty.")
+
+
+class IgnoredColumn(StructuredOutputModel):
+    column: str
+    reason: str
+
+
+class MappingSummary(StructuredOutputModel):
+    mapped_nodes: int = Field(ge=0, description="Nodes listed in the mapping file.")
+    nodes_not_in_model: NameList
+    nodes_without_profile_genes: NameList = Field(
+        description="Mapped nodes none of whose genes is a column of the CSV (no node column)."
+    )
+    nodes_with_missing_genes: NameList = Field(
+        description="Nodes aggregated from only some of their genes."
+    )
+
+
+class ProfileLoadResult(ProfileSummary):
+    """Result of ``load_profile``: the validation report."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    model_revision: str
+    columns: NameList = Field(description="Node columns kept, in model order.")
+    unknown_column_total: int = Field(ge=0)
+    unknown_columns: list[UnknownColumn] = Field(max_length=LIST_LIMIT)
+    ignored_columns: list[IgnoredColumn] = Field(max_length=LIST_LIMIT)
+    coverage: CoverageSummary
+    mapping: MappingSummary | None
+    warnings: list[str]
+
+
+class ProfileListEntry(ProfileSummary):
+    patients_outside_intersection: int = Field(
+        ge=0,
+        description="Patients of this profile missing from at least one other loaded profile.",
+    )
+
+
+class ProfileListResult(StructuredOutputModel):
+    """Result of ``list_profiles``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    model_revision: str | None
+    count: int = Field(ge=0)
+    profiles: list[ProfileListEntry]
+    common_patient_count: int | None = Field(
+        description="Patients present in every loaded profile; null with fewer than two profiles."
+    )
+
+
+class PatientRecord(StructuredOutputModel):
+    patient_id: str
+    coverage: int = Field(ge=0, description="Non-missing values that will change the model for this kind.")
+    non_missing_values: int = Field(ge=0, description="Non-missing values over all node columns.")
+    values: dict[str, float] | None = Field(
+        description="Non-missing values in the requested column window; null when patients were paged."
+    )
+
+
+class ProfileInspectionResult(StructuredOutputModel):
+    """Result of ``inspect_profile``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    summary: ProfileSummary
+    coverage: CoverageSummary
+    patient_total: int = Field(ge=0)
+    patient_offset: int = Field(ge=0)
+    column_total: int = Field(ge=0)
+    column_offset: int = Field(ge=0)
+    columns_in_window: int = Field(ge=0)
+    patients: list[PatientRecord]

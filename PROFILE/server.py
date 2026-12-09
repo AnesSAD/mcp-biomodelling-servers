@@ -1,9 +1,10 @@
 """PROFILE MCP server: personalize a generic Boolean model per patient.
 
-Implemented so far (specs 01 and 09, base): sessions, model loading and model
-inspection. Profiles, personalization, cohorts and treatments follow.
+Implemented so far (specs 01, 02 and 09, base): sessions, model loading and
+inspection, and patient profiles. Personalization, cohorts and treatments follow.
 """
 import logging
+import math
 from pathlib import Path
 from typing import Annotated
 
@@ -45,22 +46,41 @@ from .contracts import (
 )
 from .contracts import (
     NonEmptyString,
+    ProfileName,
 )
 from .guidance import PROFILE_AGENT_MANUAL, PROFILE_SERVER_INSTRUCTIONS
 from .locking import session_locked as _session_locked
 from .outputs import (
+    PROFILE_KIND,
+    CoverageSummary,
+    IgnoredColumn,
+    MappingSummary,
     ModelInspectionResult,
     ModelLoadResult,
     NameList,
     NodeDetail,
+    PatientRecord,
     ProfileArtifactCleanupResult,
     ProfileArtifactFileListResult,
     ProfileArtifactSessionListResult,
+    ProfileInspectionResult,
+    ProfileListEntry,
+    ProfileListResult,
+    ProfileLoadResult,
     ProfileSessionListResult,
     ProfileSessionSummary,
+    ProfileSummary,
+    UnknownColumn,
 )
 from .services.model import LoadedModel, NodeInfo
 from .services.model import load_model as _load_model
+from .services.profiles import (
+    Profile,
+    build_profile,
+    patient_intersection,
+    read_mapping,
+    read_table,
+)
 from .session_manager import ensure_session, session_manager
 from .tools.guidance import (  # noqa: F401  (registers the prompt and resource)
     profile_agent_manual_resource,
@@ -138,6 +158,7 @@ def list_sessions() -> Annotated[CallToolResult, ProfileSessionListResult]:
                 has_model=info["has_model"],
                 node_count=info["node_count"],
                 model_revision=info["model_revision"],
+                profile_count=info["profile_count"],
             )
             for sid, info in sessions.items()
         ],
@@ -148,7 +169,7 @@ def list_sessions() -> Annotated[CallToolResult, ProfileSessionListResult]:
     for sid, info in sessions.items():
         default_marker = " **(default)**" if info["is_default"] else ""
         model = f"{info['node_count']} nodes, revision {info['model_revision'][:12]}" if info["has_model"] else "no model"
-        lines.append(f"- **{sid}**{default_marker}: {model}")
+        lines.append(f"- **{sid}**{default_marker}: {model}; {info['profile_count']} profile(s)")
     return structured_report("\n".join(lines), payload)
 
 
@@ -311,7 +332,10 @@ def _report_text(report: ModelLoadResult) -> str:
         "- Settings: " + ", ".join(f"{k}={v:g}" for k, v in report.settings.items()),
     ]
     lines += [f"WARNING: {message}" for message in report.warnings]
-    lines.append("\nNEXT STEP: call inspect_model() to read node details (kind, regulators, rates).")
+    lines.append(
+        "\nNEXT STEP: call inspect_model() to read node details (kind, regulators, rates), "
+        "then load_profile() to add patient profiles."
+    )
     return "\n".join(lines)
 
 
@@ -466,6 +490,285 @@ def inspect_model(
         lines.append("- " + "; ".join(parts))
     if start + len(details) < total:
         lines.append(f"\nMore nodes: call inspect_model(offset={start + len(details)}).")
+    return structured_report("\n".join(lines), payload)
+
+
+# ---------------------------------------------------------------------------
+# Profile tools (spec 02)
+# ---------------------------------------------------------------------------
+
+MAX_INSPECTED_PATIENTS = 25
+MAX_REPORTED_COLUMNS = 100
+
+
+def _summary(profile: Profile) -> dict:
+    return {
+        "name": profile.name,
+        "kind": profile.kind,
+        "profile_hash": profile.content_hash,
+        "patient_count": len(profile.frame),
+        "node_count": profile.frame.shape[1],
+        "source_column_count": profile.source_column_count,
+        "aggregation": profile.aggregation,
+        "ignored_column_count": len(profile.ignored_columns),
+        "zero_coverage_patient_count": len(profile.zero_coverage_patients),
+    }
+
+
+def _coverage(profile: Profile) -> CoverageSummary:
+    coverage = profile.coverage
+    return CoverageSummary(
+        minimum=int(coverage.min()),
+        median=float(coverage.median()),
+        maximum=int(coverage.max()),
+        zero_coverage_patients=NameList.of(profile.zero_coverage_patients),
+    )
+
+
+def _coverage_line(coverage: CoverageSummary) -> str:
+    return (
+        f"Coverage per patient (values that change the model): min {coverage.minimum}, "
+        f"median {coverage.median:g}, max {coverage.maximum}."
+    )
+
+
+def _mapping_summary(profile: Profile) -> MappingSummary | None:
+    report = profile.mapping
+    if report is None:
+        return None
+    return MappingSummary(
+        mapped_nodes=report.mapped_nodes,
+        nodes_not_in_model=NameList.of(report.nodes_not_in_model),
+        nodes_without_profile_genes=NameList.of(report.nodes_without_profile_genes),
+        nodes_with_missing_genes=NameList.of(report.nodes_with_missing_genes),
+    )
+
+
+@tool(
+    title="Load patient profile",
+    annotations=_NON_IDEMPOTENT_TOOL,
+    structured_output=True,
+)
+@_session_locked
+def load_profile(
+    name: Annotated[ProfileName, Field(description="Name for this profile, used by later tools to refer to it. Names are not reusable within a session.")],
+    kind: Annotated[
+        PROFILE_KIND,
+        Field(
+            description=(
+                "How the values will personalize the model (it fixes the allowed values): "
+                "'mutants' (0, 1 or NA: node locked OFF/ON), 'init_cond' (0-1 or NA: initial "
+                "probability), 'rates_basic' (0-1 or NA: the node's own rates), 'rates_advanced' "
+                "(0-1 or NA: the rates of the nodes it regulates)."
+            )
+        ),
+    ],
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session holding the model. Omit to use the active default session."
+    ),
+    csv_path: NonEmptyString | None = Field(
+        default=None,
+        description="Path to the profile CSV: header row, patient ID in the first column, then one column per node (or gene).",
+    ),
+    csv_text: str | None = Field(
+        default=None, description="Content of the CSV, for hosts where this server cannot read your files."
+    ),
+    mapping_path: NonEmptyString | None = Field(
+        default=None,
+        description=(
+            "Optional gene-to-node mapping file (tab-separated 'Node<TAB>GENE1,GENE2', header 'Node<TAB>HGNC.symbols'). "
+            "When given, the CSV columns are gene symbols and are aggregated to nodes."
+        ),
+    ),
+    mapping_text: str | None = Field(default=None, description="Content of the mapping file, used like csv_text."),
+) -> Annotated[CallToolResult, ProfileLoadResult]:
+    """Load one patient profile table and validate it against the session's model.
+
+    The CSV has one row per patient (first column: patient ID, any header) and
+    one column per model node, or per gene when a mapping is given. Missing
+    values are NA, NaN or empty. Values must be in [0, 1] (0 or 1 for
+    'mutants'); anything else is an error and nothing is clipped. Columns that
+    are not model nodes are dropped and listed with close-name suggestions.
+    With a mapping, a node's value is the mean of its genes; for 'mutants' it
+    is kept only if all its genes agree (all 0 or all 1), otherwise it is NA.
+    Limits: 5,000 patients, 500 columns.
+    """
+    sess = ensure_session(session_id)
+    model = sess.require_model()
+    art_dir = get_artifact_dir(_SERVER_ROOT, sess.session_id)
+    csv_file = _read_source(csv_path, csv_text, suffix=".csv", art_dir=art_dir, name="csv")
+    if csv_file is None:
+        raise ValueError("Provide the profile as csv_path or csv_text.")
+    mapping_file = _read_source(mapping_path, mapping_text, suffix=".txt", art_dir=art_dir, name="mapping")
+    mapping = read_mapping(mapping_file) if mapping_file is not None else None
+    profile = build_profile(name, kind, read_table(csv_file, kind), model, mapping)
+    sess.add_profile(profile)
+    logger.info("PROFILE profile loaded: %s (%s), %d patients", name, kind, len(profile.frame))
+
+    coverage = _coverage(profile)
+    report = ProfileLoadResult(
+        **_summary(profile),
+        server="PROFILE",
+        session_id=sess.session_id,
+        model_revision=model.revision,
+        columns=NameList.of(profile.nodes),
+        unknown_column_total=len(profile.unknown_columns),
+        unknown_columns=[
+            UnknownColumn(column=column, suggestions=suggestions)
+            for column, suggestions in list(profile.unknown_columns.items())[:MAX_REPORTED_COLUMNS]
+        ],
+        ignored_columns=[
+            IgnoredColumn(column=column, reason=reason)
+            for column, reason in list(profile.ignored_columns.items())[:MAX_REPORTED_COLUMNS]
+        ],
+        coverage=coverage,
+        mapping=_mapping_summary(profile),
+        warnings=profile.warnings,
+    )
+    source = (
+        f"{report.source_column_count} CSV columns, genes aggregated to nodes by {report.aggregation}"
+        if profile.mapping
+        else f"{report.source_column_count} CSV columns"
+    )
+    lines = [
+        f"Profile {name!r} ({kind}) loaded: {report.patient_count} patients, "
+        f"{report.node_count} node columns kept ({source}). Hash {report.profile_hash[:12]}.",
+        _coverage_line(coverage),
+        *(f"WARNING: {message}" for message in report.warnings),
+        f"\nNEXT STEP: call inspect_profile(name={name!r}) to review patients, or load another profile.",
+    ]
+    return structured_report("\n".join(lines), report)
+
+
+@tool(
+    title="List patient profiles",
+    annotations=_READ_ONLY_TOOL,
+    structured_output=True,
+)
+@_session_locked
+def list_profiles(
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session to list. Omit to use the active default session."
+    ),
+) -> Annotated[CallToolResult, ProfileListResult]:
+    """List the profiles loaded in a session, with kinds, hashes and patient overlap.
+
+    A cohort run only simulates patients present in every profile it combines;
+    patients_outside_intersection counts, per profile, those that would be left out.
+    """
+    sess = ensure_session(session_id)
+    profiles = list(sess.profiles.values())
+    common, excluded = patient_intersection(profiles) if len(profiles) > 1 else ([], {})
+    payload = ProfileListResult(
+        server="PROFILE",
+        session_id=sess.session_id,
+        model_revision=sess.model.revision if sess.model else None,
+        count=len(profiles),
+        profiles=[
+            ProfileListEntry(**_summary(p), patients_outside_intersection=len(excluded.get(p.name, [])))
+            for p in profiles
+        ],
+        common_patient_count=len(common) if len(profiles) > 1 else None,
+    )
+    if not profiles:
+        return structured_report("No profiles loaded. Call load_profile().", payload)
+    lines = ["## Profiles\n"]
+    for entry in payload.profiles:
+        outside = f", {entry.patients_outside_intersection} outside the common set" if len(profiles) > 1 else ""
+        lines.append(
+            f"- **{entry.name}** ({entry.kind}): {entry.patient_count} patients, {entry.node_count} nodes, "
+            f"hash {entry.profile_hash[:12]}{outside}"
+        )
+    if payload.common_patient_count is not None:
+        lines.append(f"\nPatients present in every profile: {payload.common_patient_count}.")
+    return structured_report("\n".join(lines), payload)
+
+
+@tool(
+    title="Inspect patient profile",
+    annotations=_READ_ONLY_TOOL,
+    structured_output=True,
+)
+@_session_locked
+def inspect_profile(
+    name: Annotated[NonEmptyString, Field(description="Name of a loaded profile (see list_profiles).")],
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session holding the profile. Omit to use the active default session."
+    ),
+    patients: list[NonEmptyString] | None = Field(
+        default=None,
+        max_length=MAX_INSPECTED_PATIENTS,
+        description="Patient IDs whose values to read (at most 25). Omit to page through patients' coverage.",
+    ),
+    offset: int = Field(default=0, ge=0, description="First patient of the page (when 'patients' is omitted)."),
+    limit: int = Field(default=25, ge=1, le=MAX_PAGE_SIZE, description="Page size (when 'patients' is omitted), at most 100."),
+    column_offset: int = Field(default=0, ge=0, description="First node column of the value window (when 'patients' is given)."),
+    column_limit: int = Field(
+        default=MAX_REPORTED_COLUMNS, ge=1, le=MAX_PAGE_SIZE, description="Node columns in the value window, at most 100."
+    ),
+) -> Annotated[CallToolResult, ProfileInspectionResult]:
+    """Read a loaded profile: a coverage summary, and per-patient coverage or values.
+
+    Without 'patients' this pages through patients with their coverage. With
+    'patients' it returns each patient's non-missing values over a window of
+    node columns (the columns are in model order).
+    """
+    sess = ensure_session(session_id)
+    profile = sess.get_profile(name)
+    frame = profile.frame
+    if patients is not None:
+        unknown = [p for p in patients if p not in frame.index]
+        if unknown:
+            raise ValueError(f"Unknown patient(s) in profile {name!r}: {', '.join(unknown)}.")
+        selected, start = list(dict.fromkeys(patients)), 0
+    else:
+        selected, start = profile.patients[offset : offset + limit], offset
+    window = profile.nodes[column_offset : column_offset + column_limit]
+    records = []
+    for patient in selected:
+        row = frame.loc[patient]
+        values = (
+            {node: float(row[node]) for node in window if not math.isnan(row[node])}
+            if patients is not None
+            else None
+        )
+        records.append(
+            PatientRecord(
+                patient_id=patient,
+                coverage=int(profile.coverage[patient]),
+                non_missing_values=int(row.notna().sum()),
+                values=values,
+            )
+        )
+    coverage = _coverage(profile)
+    payload = ProfileInspectionResult(
+        server="PROFILE",
+        session_id=sess.session_id,
+        summary=ProfileSummary(**_summary(profile)),
+        coverage=coverage,
+        patient_total=len(frame),
+        patient_offset=start,
+        column_total=frame.shape[1],
+        column_offset=column_offset,
+        columns_in_window=len(window),
+        patients=records,
+    )
+    lines = [
+        f"## Profile {name!r} ({profile.kind}): {len(frame)} patients, {frame.shape[1]} node columns, "
+        f"hash {profile.content_hash[:12]}",
+        _coverage_line(coverage),
+    ]
+    for record in records:
+        detail = (
+            ", ".join(f"{node}={value:g}" for node, value in record.values.items())
+            if record.values is not None
+            else ""
+        )
+        lines.append(f"- **{record.patient_id}**: coverage {record.coverage}" + (f"; {detail}" if detail else ""))
+    if patients is None and start + len(records) < len(frame):
+        lines.append(f"\nMore patients: call inspect_profile(name={name!r}, offset={start + len(records)}).")
+    if patients is not None and column_offset + len(window) < frame.shape[1]:
+        lines.append(f"\nMore columns: call again with column_offset={column_offset + len(window)}.")
     return structured_report("\n".join(lines), payload)
 
 

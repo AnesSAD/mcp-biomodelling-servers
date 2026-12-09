@@ -14,6 +14,16 @@ NonEmptyString = Annotated[
     ),
 ]
 
+ProfileName = Annotated[
+    str,
+    Field(
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+        description=(
+            "Profile name: 1-64 letters, digits, '_', '.' or '-', starting with a letter or digit."
+        ),
+    ),
+]
+
 READ_ONLY = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )

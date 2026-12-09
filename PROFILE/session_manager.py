@@ -7,6 +7,7 @@ per-session lock serializes model, profile and artifact operations.
 
 A session holds exactly one generic model (spec 01); loading another model
 requires a new session so that profiles and runs always refer to one revision.
+A session also holds named, immutable profiles (spec 02).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from threading import Condition, RLock
 
 from .services.model import LoadedModel
+from .services.profiles import Profile
 
 
 @dataclass
@@ -28,6 +30,7 @@ class ProfileSession:
 
     session_id: str
     model: LoadedModel | None = None
+    profiles: dict[str, Profile] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
     _operation_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
@@ -52,6 +55,26 @@ class ProfileSession:
             raise RuntimeError("No model loaded in this session. Call load_model() first.")
         return self.model
 
+    def add_profile(self, profile: Profile) -> None:
+        """Store a profile under its name. Names are never reused within a session."""
+        with self._operation_lock:
+            if profile.name in self.profiles:
+                raise ValueError(
+                    f"A profile named {profile.name!r} is already loaded in this session. "
+                    "Profiles are immutable so that runs stay tied to their data: load the "
+                    "corrected file under a new name."
+                )
+            self.profiles[profile.name] = profile
+            self._touch_unlocked()
+
+    def get_profile(self, name: str) -> Profile:
+        with self._operation_lock:
+            try:
+                return self.profiles[name]
+            except KeyError:
+                loaded = ", ".join(self.profiles) or "none"
+                raise ValueError(f"No profile named {name!r} in this session (loaded: {loaded}).") from None
+
     def snapshot(self, *, is_default: bool) -> dict:
         """Return a consistent, serialization-safe view of this session."""
         with self._operation_lock:
@@ -60,6 +83,7 @@ class ProfileSession:
                 "has_model": model is not None,
                 "node_count": len(model.nodes) if model else 0,
                 "model_revision": model.revision if model else None,
+                "profile_count": len(self.profiles),
                 "created_at": self.created_at,
                 "last_accessed": self.last_accessed,
                 "is_default": is_default,

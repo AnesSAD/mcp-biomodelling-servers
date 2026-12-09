@@ -9,6 +9,7 @@ from mcp_biomodelling_servers.structured_outputs import (
     ActiveSessionSummary,
     ArtifactCleanupResult,
     ArtifactFileListResult,
+    ArtifactFileSummary,
     ArtifactSessionSummary,
     StructuredOutputModel,
 )
@@ -238,3 +239,292 @@ class ProfileInspectionResult(StructuredOutputModel):
     column_offset: int = Field(ge=0)
     columns_in_window: int = Field(ge=0)
     patients: list[PatientRecord]
+
+
+PERSONALIZATION_METHOD = Literal["reset_inputs", "init_cond", "rates_basic", "rates_advanced", "mutants"]
+
+
+class ProfileRef(StructuredOutputModel):
+    name: str
+    kind: PROFILE_KIND
+    profile_hash: str
+
+
+class ChangeRecord(StructuredOutputModel):
+    """One edit of the generic model for one patient."""
+
+    node: str
+    parameter: str = Field(description="'$u_<node>' or '$d_<node>' (a rate parameter), or 'istate' (P(node = 1)).")
+    before: float | None = Field(description="Value just before this step (earlier methods already applied); null if undeclared.")
+    after: float
+    method: PERSONALIZATION_METHOD
+    note: str | None = None
+
+
+class SkippedRecord(StructuredOutputModel):
+    node: str
+    method: PERSONALIZATION_METHOD
+    reason: str
+
+
+class PersonalizationPreview(StructuredOutputModel):
+    """Result of ``preview_personalization``: nothing was simulated."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    model_revision: str
+    patient_id: str
+    profiles: list[ProfileRef]
+    rate_factor: float | None
+    reset_inputs_to: float | None
+    change_total: int = Field(ge=0, description="Changes matching the method filter, over all pages.")
+    changes_by_method: dict[str, int] = Field(description="All changes per method, ignoring the filter and paging.")
+    method_filter: PERSONALIZATION_METHOD | None
+    offset: int = Field(ge=0)
+    returned: int = Field(ge=0)
+    changes: list[ChangeRecord] = Field(max_length=LIST_LIMIT)
+    skipped_total: int = Field(ge=0)
+    skipped: list[SkippedRecord] = Field(max_length=LIST_LIMIT)
+    notes: list[str]
+
+
+COHORT_STATE = Literal["running", "completed", "cancelled", "failed"]
+
+
+class CohortCostSummary(StructuredOutputModel):
+    """Estimated cost: runs x sample_count x (max_time / time_tick) x nodes."""
+
+    runs: int = Field(ge=1, description="Simulations: the patients plus the WT reference.")
+    node_count: int = Field(ge=1)
+    sample_count: int = Field(ge=1)
+    ticks: float = Field(gt=0, description="max_time / time_tick")
+    cost_units: float = Field(ge=0)
+    threshold_units: float = Field(description="Runs above this need confirm_large_run=true.")
+    estimated_cpu_seconds: float = Field(
+        ge=0, description="Rough CPU time, from a calibration on the development machine; yours may differ."
+    )
+
+
+class CohortSettingsSummary(StructuredOutputModel):
+    sample_count: int
+    max_time: float
+    time_tick: float
+    seed: int
+    thread_count: int = Field(description="Engine threads per simulation: 1 inside the pool.")
+    workers: int = Field(description="Simulations run in parallel.")
+
+
+class CohortStartResult(StructuredOutputModel):
+    """Result of ``run_cohort``: the run is working in the background."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    state: COHORT_STATE
+    model_revision: str
+    profiles: list[ProfileRef]
+    rate_factor: float | None
+    reset_inputs_to: float | None
+    outputs: list[str]
+    patient_count: int = Field(ge=1, description="Patients to simulate, not counting the WT reference.")
+    excluded_patients: NameList = Field(
+        description="Patients in some selected profile but not in all of them (left out)."
+    )
+    patients_without_values: NameList = Field(
+        description="Selected patients with no value that changes the model (same as WT)."
+    )
+    trajectories_kept: list[str]
+    settings: CohortSettingsSummary
+    cost: CohortCostSummary
+    manifest_file: str
+    journal_file: str
+    warnings: list[str]
+
+
+class CohortFailure(StructuredOutputModel):
+    patient_id: str
+    error: str
+    diagnostic: str
+
+
+class CohortStatusResult(StructuredOutputModel):
+    """Result of ``get_cohort_status``, ``cancel_cohort_run`` and ``resume_cohort_run``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    state: COHORT_STATE
+    wt_status: Literal["pending", "ok", "failed"]
+    total: int = Field(ge=0, description="Patients in the run, not counting WT.")
+    done: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    elapsed_seconds: float = Field(ge=0)
+    eta_seconds: float | None = Field(description="Estimated time left; null when not running or not yet known.")
+    workers: int
+    attempts: int = Field(ge=1, description="Starts of the run: 1 plus the number of resumes.")
+    failures: list[CohortFailure] = Field(max_length=20, description="First failed patients, in patient order.")
+    failed_total: int = Field(ge=0)
+    patients_with_skipped_values: int = Field(
+        ge=0, description="Finished patients for whom some profile values could not be applied."
+    )
+    error: str | None
+    manifest_file: str
+    journal_file: str
+
+
+# ---------------------------------------------------------------------------
+# Results and analysis (spec 05)
+# ---------------------------------------------------------------------------
+
+RESULT_STATUS = Literal["ok", "failed", "pending"]
+RESULTS_VIEW = Literal["summary", "page", "patient"]
+
+
+class PatientValue(StructuredOutputModel):
+    patient_id: str
+    value: float
+
+
+class OutputStatistics(StructuredOutputModel):
+    """One output over the finished patients."""
+
+    output: str
+    wt: float | None = Field(description="The WT reference value; null when the WT simulation has not succeeded.")
+    n: int = Field(ge=0, description="Finished patients.")
+    mean: float | None
+    median: float | None
+    sd: float | None = Field(description="Sample standard deviation; null with fewer than two patients.")
+    minimum: float | None
+    maximum: float | None
+    highest: list[PatientValue] = Field(max_length=5)
+    lowest: list[PatientValue] = Field(max_length=5)
+
+
+class ResultRow(StructuredOutputModel):
+    """One patient: the final probability of each output and its difference from WT."""
+
+    patient_id: str
+    status: RESULT_STATUS
+    outputs: dict[str, float | None] = Field(
+        description="Marginal probability that the output node is ON at the last time point; null unless status is ok."
+    )
+    delta_vs_wt: dict[str, float | None] = Field(description="Patient minus WT, per output.")
+    entropy: float | None = Field(description="TH: the transition entropy at the last time point.")
+    error: str | None
+
+
+class TrajectorySeries(StructuredOutputModel):
+    """Output probabilities over time for one patient with a kept trajectory, thinned to at most 100 points."""
+
+    times: list[float] = Field(max_length=100)
+    series: dict[str, list[float]]
+    points_in_file: int = Field(ge=0)
+    wt_series: dict[str, list[float]] | None = Field(description="The same outputs for WT, at the same times.")
+
+
+class CohortCounts(StructuredOutputModel):
+    total: int = Field(ge=0, description="Patients in the run, not counting WT.")
+    ok: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+
+
+class CohortResultsResult(StructuredOutputModel):
+    """Result of ``get_cohort_results``: a summary, a page of rows, or one patient."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    state: COHORT_STATE
+    view: RESULTS_VIEW
+    wt_status: RESULT_STATUS
+    counts: CohortCounts
+    outputs: list[str]
+    wt: dict[str, float | None]
+    summary: list[OutputStatistics] = Field(max_length=10, description="Filled for the summary view.")
+    rows: list[ResultRow] = Field(max_length=100, description="Filled for the page and patient views.")
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=0)
+    total_rows: int = Field(ge=0)
+    sort_by: str | None
+    descending: bool
+    trajectory: TrajectorySeries | None = Field(description="Filled for a patient view when the trajectory was kept.")
+    notes: list[str]
+
+
+class GroupStatistics(StructuredOutputModel):
+    group: str
+    n: int = Field(ge=0)
+    mean: float | None
+    median: float | None
+    sd: float | None
+    minimum: float | None
+    maximum: float | None
+
+
+class GroupTestSummary(StructuredOutputModel):
+    name: Literal["mann_whitney_u", "kruskal_wallis"]
+    statistic: float | None
+    p_value: float | None = Field(description="Two-sided, not adjusted for the number of outputs.")
+    note: str | None
+
+
+class OutputGroupComparison(StructuredOutputModel):
+    output: str
+    wt: float | None
+    groups: list[GroupStatistics] = Field(max_length=20)
+    test: GroupTestSummary
+
+
+class GroupSize(StructuredOutputModel):
+    group: str
+    n: int = Field(ge=1)
+
+
+class GroupComparisonResult(StructuredOutputModel):
+    """Result of ``compare_groups``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    state: COHORT_STATE
+    group_column: str
+    id_column: str
+    clinical_rows: int = Field(ge=0)
+    groups: list[GroupSize] = Field(max_length=20)
+    test: Literal["mann_whitney_u", "kruskal_wallis"]
+    outputs: list[OutputGroupComparison] = Field(max_length=10)
+    no_clinical_row: NameList = Field(description="Finished patients missing from the clinical table (left out).")
+    no_group_value: NameList = Field(description="Finished patients whose group cell is empty or NA (left out).")
+    unfinished_patients: int = Field(ge=0)
+    clinical_rows_outside_cohort: int = Field(ge=0)
+    warnings: list[str]
+
+
+class CohortPlotResult(StructuredOutputModel):
+    """Result of ``plot_cohort``; the image is also returned inline."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    kind: Literal["distribution", "heatmap"]
+    outputs: list[str]
+    patients_plotted: int = Field(ge=0)
+    groups: list[GroupSize] = Field(max_length=20, description="Empty when the plot is not grouped.")
+    image_file: ArtifactFileSummary
+
+
+class CohortExportResult(StructuredOutputModel):
+    """Result of ``export_cohort_results``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    cohort_run_id: str
+    format: Literal["csv", "profile_txt"]
+    rows: int = Field(ge=0, description="Data rows in the main file.")
+    files: list[ArtifactFileSummary] = Field(max_length=3)
+    patients_without_line: int = Field(
+        ge=0, description="profile_txt only: failed or pending patients, which the original format cannot hold."
+    )
+    notes: list[str]

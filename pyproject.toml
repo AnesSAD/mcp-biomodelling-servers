@@ -30,6 +30,7 @@ dependencies = [
     "anyio>=4.10; python_version >= '3.14'",
     "pydantic>=2.12",
     "pandas>=2.2,<4",
+    "scipy>=1.11,<2",
     "matplotlib>=3.8,<4",
     "nekomata>=1.10.2,<2",
     "maboss>=0.8.15,<0.9",

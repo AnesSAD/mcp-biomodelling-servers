@@ -51,7 +51,9 @@ from .contracts import (
 from .guidance import PROFILE_AGENT_MANUAL, PROFILE_SERVER_INSTRUCTIONS
 from .locking import session_locked as _session_locked
 from .outputs import (
+    PERSONALIZATION_METHOD,
     PROFILE_KIND,
+    ChangeRecord,
     CoverageSummary,
     IgnoredColumn,
     MappingSummary,
@@ -60,6 +62,7 @@ from .outputs import (
     NameList,
     NodeDetail,
     PatientRecord,
+    PersonalizationPreview,
     ProfileArtifactCleanupResult,
     ProfileArtifactFileListResult,
     ProfileArtifactSessionListResult,
@@ -67,13 +70,17 @@ from .outputs import (
     ProfileListEntry,
     ProfileListResult,
     ProfileLoadResult,
+    ProfileRef,
     ProfileSessionListResult,
     ProfileSessionSummary,
     ProfileSummary,
+    SkippedRecord,
     UnknownColumn,
 )
 from .services.model import LoadedModel, NodeInfo
 from .services.model import load_model as _load_model
+from .services.personalize import METHODS as _METHODS
+from .services.personalize import personalize as _personalize
 from .services.profiles import (
     Profile,
     build_profile,
@@ -82,6 +89,10 @@ from .services.profiles import (
     read_table,
 )
 from .session_manager import ensure_session, session_manager
+from .tools import cohort as _cohort_tools  # noqa: F401  (registers the cohort tools)
+from .tools import (
+    results as _results_tools,  # noqa: F401  (registers the results tools)
+)
 from .tools.guidance import (  # noqa: F401  (registers the prompt and resource)
     profile_agent_manual_resource,
     profile_workflow_prompt,
@@ -238,6 +249,7 @@ def delete_session(
     session = session_manager.get_session(session_id)
     if session is None or not session_manager.delete_session(session_id):
         raise ValueError(f"Session not found: {session_id}")
+    session.cancel_runs(wait=True)  # background runs write into the session's files
     removed = clean_artifacts(_SERVER_ROOT, session.session_id) if clean_files else 0
     return f"Session {session.session_id} deleted." + (f" Removed {removed} artifact file(s)." if clean_files else "")
 
@@ -499,6 +511,7 @@ def inspect_model(
 
 MAX_INSPECTED_PATIENTS = 25
 MAX_REPORTED_COLUMNS = 100
+LIST_LIMIT = 100
 
 
 def _summary(profile: Profile) -> dict:
@@ -773,6 +786,110 @@ def inspect_profile(
 
 
 # ---------------------------------------------------------------------------
+# Personalization (spec 03)
+# ---------------------------------------------------------------------------
+
+
+@tool(
+    title="Preview a patient's personalization",
+    annotations=_READ_ONLY_TOOL,
+    structured_output=True,
+)
+@_session_locked
+def preview_personalization(
+    patient_id: Annotated[NonEmptyString, Field(description="Patient to personalize the model for.")],
+    profiles: Annotated[
+        list[NonEmptyString],
+        Field(min_length=1, max_length=4, description="Names of loaded profiles to combine: at most one per kind."),
+    ],
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session holding the model and profiles. Omit to use the active default session."
+    ),
+    rate_factor: float | None = Field(
+        default=None,
+        gt=1,
+        description=(
+            "Required with a rates_basic or rates_advanced profile. Rates are scaled between 1/f and f "
+            "times their base value (the papers use 100)."
+        ),
+    ),
+    reset_inputs_to: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description=(
+            "Reproduce the original PROFILE preparation: input nodes start at this probability of being ON "
+            "(the original uses 0.5) and constant nodes at their value. Omit to keep the .cfg initial states."
+        ),
+    ),
+    method: PERSONALIZATION_METHOD | None = Field(
+        default=None, description="Only list the changes made by this method."
+    ),
+    offset: int = Field(default=0, ge=0, description="First change of the page."),
+    limit: int = Field(default=50, ge=1, le=MAX_PAGE_SIZE, description="Page size, at most 100."),
+) -> Annotated[CallToolResult, PersonalizationPreview]:
+    """List every change the profiles make to the generic model for one patient. Runs no simulation.
+
+    Methods are applied in a fixed order (reset_inputs, init_cond, rates_basic, rates_advanced,
+    mutants) and each reads the value the previous ones left, so 'before' is the value at that step:
+    - init_cond: initial probability of node = value.
+    - rates_basic: $u_X *= f^(2v-1), $d_X /= f^(2v-1), and the initial state = v.
+    - rates_advanced: $u_T scaled by the mean value of T's activators, $d_T by that of its inhibitors
+      (dual regulators count as both); input nodes in the profile also take their value as initial state.
+    - mutants: 0 sets $u_X = 0 (locked OFF), 1 sets $d_X = 0 (locked ON), plus the initial state.
+    Values are rounded to 5 decimals. Nodes that cannot take a change (no $u_/$d_ parameters, or an
+    initial state declared jointly with other nodes) are skipped and listed.
+    """
+    sess = ensure_session(session_id)
+    model = sess.require_model()
+    chosen = [sess.get_profile(name) for name in dict.fromkeys(profiles)]
+    result = _personalize(model, patient_id, chosen, rate_factor=rate_factor, reset_inputs_to=reset_inputs_to)
+
+    by_method = {m: sum(c.method == m for c in result.changes) for m in _METHODS}
+    by_method = {m: n for m, n in by_method.items() if n}
+    matching = [c for c in result.changes if method is None or c.method == method]
+    page = matching[offset : offset + limit]
+    payload = PersonalizationPreview(
+        server="PROFILE",
+        session_id=sess.session_id,
+        model_revision=model.revision,
+        patient_id=patient_id,
+        profiles=[ProfileRef(name=p.name, kind=p.kind, profile_hash=p.content_hash) for p in chosen],
+        rate_factor=rate_factor,
+        reset_inputs_to=reset_inputs_to,
+        change_total=len(matching),
+        changes_by_method=by_method,
+        method_filter=method,
+        offset=offset,
+        returned=len(page),
+        changes=[ChangeRecord(**vars(c)) for c in page],
+        skipped_total=len(result.skipped),
+        skipped=[SkippedRecord(**vars(s)) for s in result.skipped[:LIST_LIMIT]],
+        notes=result.notes,
+    )
+
+    def shown(value: float | None) -> str:
+        return "undeclared" if value is None else f"{value:g}"
+
+    counts = ", ".join(f"{m} {n}" for m, n in by_method.items()) or "none"
+    lines = [
+        f"## Patient {patient_id!r}: {len(result.changes)} change(s) ({counts}), {len(result.skipped)} skipped",
+        "Nothing was simulated. Each 'before' is the value left by the previous step.",
+    ]
+    lines += [
+        f"- {c.node} {c.parameter}: {shown(c.before)} → {shown(c.after)} [{c.method}]" + (f" ({c.note})" if c.note else "")
+        for c in page
+    ]
+    if offset + len(page) < len(matching):
+        lines.append(f"\nMore changes: call again with offset={offset + len(page)}.")
+    lines += [f"SKIPPED {s.node} [{s.method}]: {s.reason}" for s in result.skipped[:LIST_LIMIT]]
+    if len(result.skipped) > LIST_LIMIT:
+        lines.append(f"… and {len(result.skipped) - LIST_LIMIT} more skipped.")
+    lines += [f"NOTE: {note}" for note in result.notes]
+    return structured_report("\n".join(lines), payload)
+
+
+# ---------------------------------------------------------------------------
 # Generated files
 # ---------------------------------------------------------------------------
 
@@ -839,8 +956,13 @@ def clean_generated_files(
         description="Session whose artifact files to remove. Omit to use the active default session.",
     ),
 ) -> Annotated[CallToolResult, ProfileArtifactCleanupResult]:
-    """Remove all artifact files for the given session. The loaded model stays in memory."""
+    """Remove all artifact files for the given session, including cohort results. The loaded model stays in memory."""
     sess = ensure_session(session_id)
+    if sess.active_runs():
+        raise ValueError(
+            f"Cohort run {sess.active_runs()[0].run_id} is still writing results in this session. "
+            "Wait for it or cancel it first."
+        )
     count = clean_artifacts(_SERVER_ROOT, sess.session_id)
     payload = ProfileArtifactCleanupResult(server="PROFILE", session_id=sess.session_id, removed_count=count)
     return structured_report(f"Removed {count} artifact file(s) for session {sess.session_id}.", payload)

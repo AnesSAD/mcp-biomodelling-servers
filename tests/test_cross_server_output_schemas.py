@@ -95,6 +95,15 @@ EXPECTED_NAMED_OUTPUTS = {
         "load_profile": "ProfileLoadResult",
         "list_profiles": "ProfileListResult",
         "inspect_profile": "ProfileInspectionResult",
+        "preview_personalization": "PersonalizationPreview",
+        "run_cohort": "CohortStartResult",
+        "get_cohort_status": "CohortStatusResult",
+        "cancel_cohort_run": "CohortStatusResult",
+        "resume_cohort_run": "CohortStatusResult",
+        "get_cohort_results": "CohortResultsResult",
+        "compare_groups": "GroupComparisonResult",
+        "plot_cohort": "CohortPlotResult",
+        "export_cohort_results": "CohortExportResult",
         "list_generated_files": "ProfileArtifactFileListResult",
         "clean_generated_files": "ProfileArtifactCleanupResult",
     },
@@ -130,7 +139,7 @@ EXPECTED_TOOL_COUNTS = {
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
-    "PROFILE": 12,
+    "PROFILE": 21,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {
@@ -288,7 +297,7 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
         title: sorted(uses) for title, uses in uses_by_title.items() if len(uses) > 1
     }
     assert Counter(map(len, duplicated_titles.values())) == Counter(
-        {4: 3, 2: 1, 9: 1, 5: 2}
+        {4: 3, 2: 1, 9: 1, 5: 2, 3: 1}
     )
     assert duplicated_titles == {
         "CellConfigurationResult": sorted(["PhysiCell.configure_cell_parameters", "PhysiCell.configure_physiboss_settings", "PhysiCell.add_physiboss_output_link",
@@ -317,6 +326,11 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
                 "export_model_bundle",
             )
         ),
+        "CohortStatusResult": [
+            "PROFILE.cancel_cohort_run",
+            "PROFILE.get_cohort_status",
+            "PROFILE.resume_cohort_run",
+        ],
         "PhysiCellWorkflowStatusResult": [
             "PhysiCell.get_simulation_summary",
             "PhysiCell.get_workflow_status",

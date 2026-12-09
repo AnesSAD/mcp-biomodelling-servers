@@ -20,6 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Condition, RLock
 
+from .services.cohort import CohortRun
 from .services.model import LoadedModel
 from .services.profiles import Profile
 
@@ -31,6 +32,7 @@ class ProfileSession:
     session_id: str
     model: LoadedModel | None = None
     profiles: dict[str, Profile] = field(default_factory=dict)
+    runs: dict[str, CohortRun] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
     _operation_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
@@ -74,6 +76,43 @@ class ProfileSession:
             except KeyError:
                 loaded = ", ".join(self.profiles) or "none"
                 raise ValueError(f"No profile named {name!r} in this session (loaded: {loaded}).") from None
+
+    def active_runs(self) -> list[CohortRun]:
+        with self._operation_lock:
+            return [run for run in self.runs.values() if run.active]
+
+    def add_run(self, run: CohortRun) -> None:
+        """Store a run; a session works on one cohort at a time."""
+        with self._operation_lock:
+            active = self.active_runs()
+            if active:
+                raise ValueError(
+                    f"Cohort run {active[0].run_id} is still running in this session. Wait for it "
+                    "(get_cohort_status), or stop it with cancel_cohort_run."
+                )
+            self.runs[run.run_id] = run
+            self._touch_unlocked()
+
+    def get_run(self, run_id: str | None) -> CohortRun:
+        """The run named ``run_id``, or the most recent one when it is omitted."""
+        with self._operation_lock:
+            if not self.runs:
+                raise ValueError("No cohort run in this session. Start one with run_cohort().")
+            if run_id is None:
+                return list(self.runs.values())[-1]
+            matches = [rid for rid in self.runs if rid == run_id or rid.startswith(run_id)]
+            if len(matches) != 1:
+                raise ValueError(
+                    f"No cohort run {run_id!r} in this session (runs: {', '.join(self.runs)})."
+                )
+            return self.runs[matches[0]]
+
+    def cancel_runs(self, *, wait: bool) -> None:
+        for run in list(self.runs.values()):
+            run.cancel()
+        if wait:
+            for run in list(self.runs.values()):
+                run.join()
 
     def snapshot(self, *, is_default: bool) -> dict:
         """Return a consistent, serialization-safe view of this session."""
@@ -129,6 +168,7 @@ class ProfileSessionManager:
         """Remove a session from the registry and reject future leases."""
         self._sessions.pop(session.session_id, None)
         session._retired = True
+        session.cancel_runs(wait=False)
         if self._default_session_id == session.session_id:
             self._default_session_id = next(iter(self._sessions), None)
 
@@ -137,7 +177,7 @@ class ProfileSessionManager:
             idle_sessions = [
                 session
                 for session in self._sessions.values()
-                if session._lease_count == 0
+                if session._lease_count == 0 and not session.active_runs()
             ]
             if not idle_sessions:
                 raise RuntimeError(

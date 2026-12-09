@@ -106,6 +106,8 @@ jobs:
             MaBoSS/tools/curation.py \
             MaBoSS/tools/handoff_bundle.py \
             mcp_biomodelling_servers/boolean_readouts.py \
+            mcp_biomodelling_servers/boolean_model.py \
+            PROFILE/services/ \
             PhysiCell/services/configuration.py \
             PhysiCell/services/bundle.py \
             PhysiCell/tools/inputs.py \

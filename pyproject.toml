@@ -62,6 +62,7 @@ mcp-neko-server = "mcp_biomodelling_servers.neko:main"
 mcp-maboss-server = "mcp_biomodelling_servers.maboss:main"
 mcp-physicell-server = "mcp_biomodelling_servers.physicell:main"
 mcp-biomass-server = "mcp_biomodelling_servers.biomass:main"
+mcp-profile-server = "mcp_biomodelling_servers.profile:main"
 
 [tool.ruff]
 # Keep emitted syntax compatible with the project's minimum supported Python.
@@ -91,6 +92,7 @@ packages = [
     "MaBoSS",
     "PhysiCell",
     "BioMASS",
+    "PROFILE",
 ]
 exclude = [
     "**/artifacts/**",
@@ -111,6 +113,7 @@ exclude = [
 "MaBoSS"    = "mcp_biomodelling_servers/MaBoSS"
 "PhysiCell" = "mcp_biomodelling_servers/PhysiCell"
 "BioMASS" = "mcp_biomodelling_servers/BioMASS"
+"PROFILE" = "mcp_biomodelling_servers/PROFILE"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -119,6 +122,7 @@ include = [
     "MaBoSS/",
     "PhysiCell/",
     "BioMASS/",
+    "PROFILE/",
     "artifact_manager.py",
     "README.md",
     "LICENSE",

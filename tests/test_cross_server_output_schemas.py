@@ -87,6 +87,14 @@ EXPECTED_NAMED_OUTPUTS = {
         "status": "NeKoNetworkStatusResult",
         "preview_connection_impact": "NeKoConnectionPreviewResult",
     },
+    "PROFILE": {
+        "list_sessions": "ProfileSessionListResult",
+        "list_artifact_sessions": "ProfileArtifactSessionListResult",
+        "load_model": "ModelLoadResult",
+        "inspect_model": "ModelInspectionResult",
+        "list_generated_files": "ProfileArtifactFileListResult",
+        "clean_generated_files": "ProfileArtifactCleanupResult",
+    },
     "PhysiCell": {
         "configure_cell_parameters": "CellConfigurationResult",
         "configure_physiboss_settings": "CellConfigurationResult",
@@ -119,6 +127,7 @@ EXPECTED_TOOL_COUNTS = {
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
+    "PROFILE": 9,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {
@@ -138,12 +147,14 @@ async def _list_all_tools() -> dict[str, dict[str, Any]]:
     from tests import test_maboss_mcp_errors as maboss_tests
     from tests import test_neko_mcp_errors as neko_tests
     from tests import test_physicell_mcp_errors as physicell_tests
+    from PROFILE import server as profile_server
 
     servers = {
         "BioMASS": biomass_server.mcp,
         "MaBoSS": maboss_tests.mcp,
         "NeKo": neko_tests.mcp,
         "PhysiCell": physicell_tests.mcp,
+        "PROFILE": profile_server.mcp,
     }
     tool_maps = {}
     for server_name, server in servers.items():
@@ -242,6 +253,7 @@ def test_shared_output_contract_fields_are_aligned() -> None:
         "MaBoSS": "list_generated_files",
         "NeKo": "list_bnet_files",
         "PhysiCell": "list_generated_files",
+        "PROFILE": "list_generated_files",
     }
 
     for server_name, tools in tool_maps.items():
@@ -273,7 +285,7 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
         title: sorted(uses) for title, uses in uses_by_title.items() if len(uses) > 1
     }
     assert Counter(map(len, duplicated_titles.values())) == Counter(
-        {3: 3, 2: 1, 9: 1, 5: 2}
+        {4: 3, 2: 1, 9: 1, 5: 2}
     )
     assert duplicated_titles == {
         "CellConfigurationResult": sorted(["PhysiCell.configure_cell_parameters", "PhysiCell.configure_physiboss_settings", "PhysiCell.add_physiboss_output_link",
@@ -309,16 +321,19 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
         "create_sessionOutput": [
             "MaBoSS.create_session",
             "NeKo.create_session",
+            "PROFILE.create_session",
             "PhysiCell.create_session",
         ],
         "delete_sessionOutput": [
             "MaBoSS.delete_session",
             "NeKo.delete_session",
+            "PROFILE.delete_session",
             "PhysiCell.delete_session",
         ],
         "set_default_sessionOutput": [
             "MaBoSS.set_default_session",
             "NeKo.set_default_session",
+            "PROFILE.set_default_session",
             "PhysiCell.set_default_session",
         ],
     }

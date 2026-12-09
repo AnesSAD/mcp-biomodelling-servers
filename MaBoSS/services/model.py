@@ -5,8 +5,6 @@ CFG and readout provenance; they identify models, not scientific approval.
 """
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import re
 from copy import copy, deepcopy
@@ -14,16 +12,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from mcp_biomodelling_servers.boolean_model import (  # noqa: F401  (re-exported for MaBoSS callers)
+    COEFFICIENT,
+    CONDITIONAL_RATE,
+    PARAMETER,
+    inspect_nodes,
+    model_revision,
+)
 from mcp_biomodelling_servers.boolean_readouts import NAME, validate_boolean_rule
 from mcp_biomodelling_servers.structured_outputs import StructuredOutputModel
-
-PARAMETER = re.compile(r"\$" + NAME)
-COEFFICIENT = r"(?:\$[A-Za-z_][A-Za-z_0-9]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
-# The standard conditional rate forms, in which @logic alone gates switching.
-CONDITIONAL_RATE = {
-    "up": rf"(@logic\s*\?\s*)({COEFFICIENT})(\s*:\s*0(?:\.0*)?)",
-    "down": rf"(@logic\s*\?\s*0(?:\.0*)?\s*:\s*)({COEFFICIENT})()",
-}
 
 
 class RateEdit(BaseModel):
@@ -63,52 +60,11 @@ class ReadoutEdit(BaseModel):
         return self
 
 
-def model_revision(sim, readouts=None):
-    bnd = io.StringIO()
-    sim.print_bnd(out=bnd)
-    cfg = io.StringIO()
-    sim.print_cfg(out=cfg)
-    raw = json.dumps([bnd.getvalue(), cfg.getvalue(), readouts or {}], sort_keys=True)
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-
 def require_revision(session, expected):
     current = model_revision(session.sim, session.readouts)
     if expected != current:
         raise ValueError("stale_model_revision: inspect the active model before editing")
     return current
-
-
-def inspect_nodes(sim, names, readouts=None):
-    """Report expressions and referenced values, never instantaneous rates."""
-    records = []
-    for name in names:
-        if name not in sim.network:
-            raise ValueError(f"Unknown node: {name}")
-        node = sim.network[name]
-        expressions = {"up": str(node.rt_up), "down": str(node.rt_down)}
-        refs = sorted(set(PARAMETER.findall(" ".join(expressions.values()))))
-        records.append({"node": name, "rule": node.logExp,
-                        "rule_limitation": _rule_limitation(node.logExp, expressions),
-                        "rate_expressions": expressions,
-                        "parameters": {ref: sim.param[ref] for ref in refs if ref in sim.param},
-                        "unresolved_parameters": [ref for ref in refs if ref not in sim.param],
-                        "output": name in sim.network.get_output(),
-                        "origin": "readout" if name in (readouts or {}) else "core",
-                        "readout": (readouts or {}).get(name)})
-    return records
-
-
-def _rule_limitation(rule, expressions):
-    """Say when the Boolean rule alone does not describe the node's switching."""
-    if not rule:
-        return "No explicit Boolean logic; custom transition rates determine behavior"
-    custom = [direction for direction, text in expressions.items()
-              if not re.fullmatch(CONDITIONAL_RATE[direction], text.strip())]
-    if custom:
-        return ("Custom " + "/".join(custom) + " rate expression; the rule alone does not "
-                "determine switching. Inspect rate_expressions")
-    return None
 
 
 def replace_coefficient(expression, value, direction):

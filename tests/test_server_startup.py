@@ -21,6 +21,7 @@ ENTRY_POINTS = {
     "maboss": "MaBoSS",
     "physicell": "PhysiCell",
     "biomass": "BioMASS",
+    "profile": "PROFILE",
 }
 
 
@@ -52,7 +53,7 @@ def test_informational_flags_exit_without_importing_a_server(
         {module}.main([{flag!r}])
         heavy = sorted(
             name for name in sys.modules
-            if name.split(".")[0] in {{"NeKo", "MaBoSS", "PhysiCell", "BioMASS", "mcp",
+            if name.split(".")[0] in {{"NeKo", "MaBoSS", "PhysiCell", "BioMASS", "PROFILE", "mcp",
                                         "neko", "maboss", "biomass", "pandas", "omnipath"}}
             or name.endswith(".server")
         )

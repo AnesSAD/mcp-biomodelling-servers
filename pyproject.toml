@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "mcp-biomodelling-servers"
 version = "2.5.2"
-description = "MCP servers for NeKo signalling-network construction, MaBoSS Boolean simulation, PhysiCell configuration, and BioMASS ODE construction"
+description = "MCP servers for NeKo signalling-network construction, MaBoSS Boolean simulation, PhysiCell configuration, BioMASS ODE construction, and PROFILE patient-specific Boolean models"
 readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["mcp", "systems-biology", "bioinformatics", "neko", "maboss", "physicell", "biomass"]
+keywords = ["mcp", "systems-biology", "bioinformatics", "neko", "maboss", "physicell", "biomass", "profile"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

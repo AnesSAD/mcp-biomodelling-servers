@@ -325,7 +325,7 @@ def test_personalized_models_agree_with_the_original_algorithm_on_the_real_model
         for t, i in model.nodes.items() if i.regulation
     }
     plan = {**sample, "f": 100.0, "graph": graph, "inputs": model.names(kind="input"),
-            "reset": {n: 0.5 for n in model.names(kind="input")}}
+            "reset": dict.fromkeys(model.names(kind="input"), 0.5)}
     expected_params, expected_istates = original_personalization(cfg.read_text(), plan)
 
     assert result.skipped == []

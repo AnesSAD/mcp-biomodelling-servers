@@ -12,6 +12,9 @@ commit ``87db279``, including its rounding (5 decimals) and its order:
 original, every method reads the *current* value, so a later method acts on what
 an earlier one wrote. Nodes that cannot take a change are skipped and reported,
 where the original would crash or silently do nothing.
+
+Ported from sysbio-curie/PROFILE, (c) 2018 Computational Systems Biology of
+Cancer at Institut Curie, BSD 3-Clause: see ``PROFILE/LICENSE-PROFILE``.
 """
 from __future__ import annotations
 

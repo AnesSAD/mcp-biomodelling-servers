@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 from mcp_biomodelling_servers.artifact_manager import safe_artifact_path
 from mcp_biomodelling_servers.timestamps import utc_now
@@ -185,7 +186,7 @@ class BackgroundRun:
 
     # -- the pool --------------------------------------------------------
 
-    def _run_pool(self, units: Iterable, simulate: Callable[[object], dict], record: Callable[[dict], None], workers: int) -> bool:
+    def _run_pool(self, units: Iterable, simulate: Callable[[Any], dict], record: Callable[[dict], None], workers: int) -> bool:
         """Simulate ``units`` in a pool, handing each result to ``record``.
 
         Returns True if cancelled before every unit was started. ``simulate`` must not raise.

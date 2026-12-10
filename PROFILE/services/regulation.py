@@ -12,6 +12,10 @@ regulators, and a variable that does not change the result is not a regulator.
 Logic with more than ``MAX_FUNCTIONAL_VARIABLES`` variables falls back to the
 signs of each occurrence (``!`` parity), which marks any variable that occurs
 with both signs as dual.
+
+The ``.reggraph`` override uses the format of sysbio-curie/PROFILE, (c) 2018
+Computational Systems Biology of Cancer at Institut Curie, BSD 3-Clause: see
+``PROFILE/LICENSE-PROFILE``.
 """
 from __future__ import annotations
 

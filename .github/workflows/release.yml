@@ -48,7 +48,7 @@ jobs:
           from pathlib import Path
           import jsonschema
 
-          manifests = [Path(server) / "server.json" for server in ("NeKo", "MaBoSS", "PhysiCell", "BioMASS")]
+          manifests = [Path(server) / "server.json" for server in ("NeKo", "MaBoSS", "PhysiCell", "BioMASS", "PROFILE")]
           schema_url = json.loads(manifests[0].read_text())["$schema"]
           with urllib.request.urlopen(schema_url, timeout=30) as response:
               schema = json.load(response)
@@ -108,7 +108,7 @@ jobs:
 
           project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
           url = f"https://pypi.org/pypi/{project['name']}/{project['version']}/json"
-          names = [json.loads((Path(server) / "server.json").read_text())["name"] for server in ("NeKo", "MaBoSS", "PhysiCell", "BioMASS")]
+          names = [json.loads((Path(server) / "server.json").read_text())["name"] for server in ("NeKo", "MaBoSS", "PhysiCell", "BioMASS", "PROFILE")]
           for attempt in range(18):
               try:
                   with urllib.request.urlopen(url, timeout=20) as response:
@@ -131,8 +131,8 @@ jobs:
           tar xzf mcp-publisher.tar.gz mcp-publisher
       - name: Authenticate with GitHub OIDC
         run: ./mcp-publisher login github-oidc
-      - name: Publish all four servers
+      - name: Publish all five servers
         run: |
-          for server in NeKo MaBoSS PhysiCell BioMASS; do
+          for server in NeKo MaBoSS PhysiCell BioMASS PROFILE; do
             ./mcp-publisher publish "$server/server.json"
           done

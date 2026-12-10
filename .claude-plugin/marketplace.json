@@ -24,6 +24,11 @@
       "name": "biomass",
       "source": "./plugins/biomass",
       "description": "Construct, visualize, and simulate evidence-backed ODE models with BioMASS."
+    },
+    {
+      "name": "profile",
+      "source": "./plugins/profile",
+      "description": "Personalize MaBoSS Boolean models with patient profiles, simulate cohorts, and screen treatments."
     }
   ]
 }

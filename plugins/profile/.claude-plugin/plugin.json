@@ -1,0 +1,20 @@
+{
+  "name": "profile",
+  "displayName": "PROFILE Patient Models",
+  "version": "2.5.2",
+  "description": "Personalize MaBoSS Boolean models with patient profiles, simulate cohorts, and screen treatments.",
+  "author": {
+    "name": "AnesSAD"
+  },
+  "homepage": "https://github.com/marcorusc/mcp-biomodelling-servers",
+  "repository": "https://github.com/marcorusc/mcp-biomodelling-servers",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "mcp",
+    "systems-biology",
+    "bioinformatics",
+    "profile",
+    "personalized-models"
+  ],
+  "mcpServers": "./.claude-plugin/mcp.json"
+}

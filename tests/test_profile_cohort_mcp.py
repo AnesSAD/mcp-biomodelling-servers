@@ -4,7 +4,13 @@ import time
 import pytest
 
 from PROFILE.services import cohort
-from tests.test_profile_mcp import call, clean_sessions, error_text, files, session  # noqa: F401  (fixtures)
+from tests.test_profile_mcp import (  # noqa: F401  (fixtures)
+    call,
+    clean_sessions,
+    error_text,
+    files,
+    session,
+)
 
 MUTANTS = ",X,Out\nP1,1,NA\nP2,0,NA\nP3,NA,1\nP4,NA,0\n"
 

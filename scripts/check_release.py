@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVERS = ("NeKo", "MaBoSS", "PhysiCell", "BioMASS")
+SERVERS = ("NeKo", "MaBoSS", "PhysiCell", "BioMASS", "PROFILE")
 
 
 def main() -> None:
@@ -147,7 +147,7 @@ def main() -> None:
     }
     assert all(alias.asname is None for alias in exports.names)
     print(
-        f"Release {version}: four server manifests, plugin manifests and marketplaces, ownership markers and entry points agree."
+        f"Release {version}: five server manifests, plugin manifests and marketplaces, ownership markers and entry points agree."
     )
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from mcp_biomodelling_servers.boolean_model import model_revision, read_readouts
 
@@ -32,7 +33,7 @@ class NodeInfo:
 
 @dataclass
 class LoadedModel:
-    simulation: object
+    simulation: Any  # maboss.Simulation; pyMaBoSS ships no types
     bnd_path: str
     cfg_path: str
     revision: str

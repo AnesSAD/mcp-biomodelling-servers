@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "profile",
+  "version": "2.5.2",
+  "description": "Personalize MaBoSS Boolean models with patient profiles, simulate cohorts, and screen treatments.",
+  "author": {
+    "name": "AnesSAD"
+  },
+  "homepage": "https://github.com/marcorusc/mcp-biomodelling-servers",
+  "repository": "https://github.com/marcorusc/mcp-biomodelling-servers",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "mcp",
+    "systems-biology",
+    "bioinformatics",
+    "profile",
+    "personalized-models"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "PROFILE Patient-Specific Models",
+        "shortDescription": "Personalized Boolean models per patient",
+        "longDescription": "Personalize MaBoSS Boolean models with patient profiles, simulate cohorts, and screen treatments. Runs the PROFILE MCP server from the published mcp-biomodelling-servers package with uvx.",
+        "developerName": "AnesSAD",
+        "category": "Research",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "Personalize a Boolean model with patient profiles"
+        ]
+      }
+    }
+  }
+}

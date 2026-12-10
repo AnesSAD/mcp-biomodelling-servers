@@ -55,6 +55,19 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Research"
+    },
+    {
+      "name": "profile",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/marcorusc/mcp-biomodelling-servers.git",
+        "path": "./plugins/profile"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Research"
     }
   ]
 }

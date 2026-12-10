@@ -1,7 +1,13 @@
 """Protocol-level tests for preview_personalization."""
 import pytest
 
-from tests.test_profile_mcp import call, clean_sessions, error_text, files, session  # noqa: F401  (fixtures)
+from tests.test_profile_mcp import (  # noqa: F401  (fixtures)
+    call,
+    clean_sessions,
+    error_text,
+    files,
+    session,
+)
 
 
 @pytest.fixture

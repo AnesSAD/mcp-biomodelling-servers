@@ -1,5 +1,4 @@
 """Protocol-level tests for load_profile, list_profiles and inspect_profile."""
-from pathlib import Path
 
 import pytest
 
@@ -11,7 +10,6 @@ from tests.test_profile_mcp import (  # noqa: F401  (fixtures)
     files,
     session,
 )
-from tests.test_profile_model import BND, CFG
 
 CSV = "\n".join(
     [

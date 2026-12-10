@@ -145,7 +145,8 @@ jobs:
             MaBoSS/server.py \
             NeKo/server.py \
             PhysiCell/server.py \
-            BioMASS/server.py
+            BioMASS/server.py \
+            PROFILE/server.py
 
       # ------------------------------------------------------------------ #
       # Type-check (mypy) – only our pure-Python modules, not server.py     #
@@ -176,7 +177,10 @@ jobs:
             mcp_biomodelling_servers/ode_handoff.py \
             mcp_biomodelling_servers/cli.py \
             mcp_biomodelling_servers/neko.py \
-            NeKo/services/nekomata_imports.py
+            NeKo/services/nekomata_imports.py \
+            PROFILE/contracts.py \
+            PROFILE/outputs.py \
+            PROFILE/session_manager.py
 
       # ------------------------------------------------------------------ #
       # Unit tests                                                           #

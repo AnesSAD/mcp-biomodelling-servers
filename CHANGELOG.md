@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.6.0 (unreleased)
+
+Adds a fifth server, PROFILE, which personalizes a generic MaBoSS Boolean model
+with per-patient profiles. It is a port of the simulation half of
+[sysbio-curie/PROFILE](https://github.com/sysbio-curie/PROFILE) (BSD-3-Clause).
+
+### Added
+
+- PROFILE server (`mcp-profile-server`, `profile` plugin): model and CSV profile
+  loading, the four personalization methods of the original, cohort simulation
+  with a wild-type reference, group comparisons and plots, treatment screening,
+  and patient model export.
+- MaBoSS `export_maboss_profile_handoff` and `import_profile_handoff`, and
+  PROFILE `import_maboss_handoff`, to move a generic model to PROFILE and a
+  patient model back.
+- A `profile-to-physicell` handoff accepted by PhysiCell
+  `import_maboss_handoff`, tested against a stub configuration only.
+
 ## 2.5.2 (2026-10-28)
 
 A patch release that makes the typed handoffs work on hosts that give each MCP

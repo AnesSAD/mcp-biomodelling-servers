@@ -23,6 +23,7 @@ from __future__ import annotations
 import itertools
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -159,7 +160,7 @@ def generate_treatments(model: LoadedModel, nodes: list[str], mode: str, effect:
                 f"A pair screen takes between 2 and {MAX_PAIR_CANDIDATES} candidate nodes (got {len(candidates)}): "
                 f"{MAX_PAIR_CANDIDATES} nodes already give {MAX_PAIR_CANDIDATES * (MAX_PAIR_CANDIDATES - 1) // 2} pairs."
             )
-        groups = list(itertools.combinations(candidates, 2))
+        groups: list[tuple[str, ...]] = list(itertools.combinations(candidates, 2))
     else:
         if not candidates:
             raise ValueError("candidate_nodes is empty.")
@@ -528,7 +529,7 @@ class ScreenRun(BackgroundRun):
                 return simulate_pair(self.model, self.plan, index, patient, treatment_index)
 
             # Phase 1: the untreated baselines. Without them nothing can be compared.
-            units = [(i, p, None) for i, p in self._missing_baselines()]
+            units: Sequence[tuple[int, str, int | None]] = [(i, p, None) for i, p in self._missing_baselines()]
             if self._run_pool(units, simulate, self._record, self.plan.workers):
                 self._finish("cancelled")
                 return

@@ -163,13 +163,13 @@ INTERNAL_PARAMETER_NAMES = {
 
 
 async def _list_all_tools() -> dict[str, dict[str, Any]]:
-    # Import all four source servers into this process before inspecting any
+    # Import every source server into this process before inspecting any
     # schemas. This catches collisions between launcher-compatible bare module
     # names in addition to auditing the individual tool surfaces.
+    from PROFILE import server as profile_server
     from tests import test_maboss_mcp_errors as maboss_tests
     from tests import test_neko_mcp_errors as neko_tests
     from tests import test_physicell_mcp_errors as physicell_tests
-    from PROFILE import server as profile_server
 
     servers = {
         "BioMASS": biomass_server.mcp,

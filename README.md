@@ -4,11 +4,12 @@
 <!-- mcp-name: io.github.marcorusc/MaBoSS -->
 <!-- mcp-name: io.github.marcorusc/PhysiCell -->
 <!-- mcp-name: io.github.marcorusc/BioMASS -->
+<!-- mcp-name: io.github.marcorusc/PROFILE -->
 
 [![PyPI](https://img.shields.io/pypi/v/mcp-biomodelling-servers?cacheSeconds=300)](https://pypi.org/project/mcp-biomodelling-servers/)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-active-brightgreen)](https://registry.modelcontextprotocol.io)
 
-This package provides four stateful
+This package provides five stateful
 [Model Context Protocol](https://modelcontextprotocol.io/) servers for
 mechanistic and systems-biology modelling:
 
@@ -17,9 +18,10 @@ mechanistic and systems-biology modelling:
 | MaBoSS | Configure, simulate, and analyze stochastic Boolean models | [pyMaBoSS](https://github.com/colomoto/pyMaBoSS) | `io.github.marcorusc/MaBoSS` |
 | NeKo | Build and analyze signalling networks from interaction databases | [NeKo](https://github.com/sysbio-curie/Neko) | `io.github.marcorusc/NeKo` |
 | BioMASS | Construct, visualize, and simulate evidence-backed ODE models | [BioMASS](https://github.com/biomass-dev/biomass) | `io.github.marcorusc/BioMASS` |
+| PROFILE | Personalize Boolean models per patient, simulate cohorts, and screen treatments (from version 2.6.0) | [PROFILE](https://github.com/sysbio-curie/PROFILE) | `io.github.marcorusc/PROFILE` |
 | PhysiCell | Build, inspect, and export PhysiCell and PhysiBoSS configuration files | [PhysiCell-settings](https://github.com/marcorusc/PhysiCell_Settings) | `io.github.marcorusc/PhysiCell` |
 
-All four servers use MCP over stdio and are distributed together as
+All five servers use MCP over stdio and are distributed together as
 `mcp-biomodelling-servers`.
 
 ## Publication
@@ -54,7 +56,8 @@ python -m pip install mcp-biomodelling-servers
 This installs every server's modelling dependencies, including NeKo
 (`nekomata` 1.10.2 or newer, below 2.0), PhysiCell-settings 0.6.3 or newer
 (below 0.7), the bundled MaBoSS engine and PyGraphviz. To reproduce a specific
-release, pin it, for example `mcp-biomodelling-servers==2.5.2`.
+release, pin it, for example `mcp-biomodelling-servers==2.5.2`. The PROFILE
+server is included from version 2.6.0.
 
 The MaBoSS engine package, `cmaboss`, has no stable release yet: every build
 on PyPI is a `1.0.0b*` pre-release. The dependency `cmaboss>=1.0.0b32,<2` names
@@ -63,13 +66,14 @@ a pre-release, so `pip` and `uv` accept these builds without
 once it is published. A resolver configured to reject all pre-releases cannot
 install the package.
 
-The installation provides four console entry points:
+The installation provides five console entry points:
 
 ```bash
 mcp-neko-server
 mcp-maboss-server
 mcp-physicell-server
 mcp-biomass-server
+mcp-profile-server
 ```
 
 Each one serves MCP over stdio, so when run in a terminal it waits for a client
@@ -84,6 +88,7 @@ uvx --from mcp-biomodelling-servers mcp-neko-server
 uvx --from mcp-biomodelling-servers mcp-maboss-server
 uvx --from mcp-biomodelling-servers mcp-physicell-server
 uvx --from mcp-biomodelling-servers mcp-biomass-server
+uvx --from mcp-biomodelling-servers mcp-profile-server
 ```
 
 Conda is optional. It remains useful when you want one explicitly managed
@@ -104,6 +109,7 @@ needs to be written by hand. Install only the servers you need.
 | `maboss` | MaBoSS | `maboss@marcorusc` |
 | `physicell` | PhysiCell | `physicell@marcorusc` |
 | `biomass` | BioMASS | `biomass@marcorusc` |
+| `profile` | PROFILE (from version 2.6.0) | `profile@marcorusc` |
 
 In Claude Code, add the marketplace once, then install each plugin you want:
 
@@ -128,7 +134,7 @@ client. Each plugin here is the `plugins/<name>` directory of this repository.
 In VS Code, open the Command Palette, run **Chat: Install Plugin from Source**,
 choose a git repository, and enter `marcorusc/mcp-biomodelling-servers`.
 
-All four plugins work fully as installed, including BioMASS graph rendering:
+All five plugins work fully as installed, including BioMASS graph rendering:
 [uv](https://docs.astral.sh/uv/getting-started/installation/) is the only
 prerequisite, and no MaBoSS executable or Graphviz installation is needed. The
 first start of a plugin downloads and caches the package environment (about
@@ -182,6 +188,11 @@ The following example uses `uvx` and works with clients that accept the common
       "type": "stdio",
       "command": "uvx",
       "args": ["--from", "mcp-biomodelling-servers", "mcp-biomass-server"]
+    },
+    "profile": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "mcp-biomodelling-servers", "mcp-profile-server"]
     }
   }
 }
@@ -208,6 +219,10 @@ instead use its console script directly:
     "biomass": {
       "type": "stdio",
       "command": "mcp-biomass-server"
+    },
+    "profile": {
+      "type": "stdio",
+      "command": "mcp-profile-server"
     }
   }
 }
@@ -290,6 +305,7 @@ python MaBoSS/server.py
 python NeKo/server.py
 python PhysiCell/server.py
 python -m BioMASS.server
+python -m PROFILE.server
 ```
 
 ## Repository layout
@@ -299,6 +315,7 @@ MaBoSS/                     MaBoSS server, manual, and Registry manifest
 NeKo/                       NeKo server, manual, and Registry manifest
 PhysiCell/                  PhysiCell server, manual, and Registry manifest
 BioMASS/                    ODE construction, visualization, and simulation server
+PROFILE/                    Patient-specific model personalization server
 mcp_biomodelling_servers/   Installed package namespace and entry points
 tests/                      Protocol, runtime, concurrency, and package tests
 ```
@@ -315,7 +332,7 @@ revision is independent of the MCP Registry schema used by each `server.json`.
 ## Releasing
 
 The `release.yml` workflow runs the full CI and compatibility suites, builds and
-checks the wheel and source archive, publishes to PyPI, then publishes all four
+checks the wheel and source archive, publishes to PyPI, then publishes all five
 server manifests to the official MCP Registry. Both publishing steps use GitHub
 OIDC; no API token is needed.
 
@@ -332,7 +349,7 @@ See the [PyPI trusted publishing guide](https://docs.pypi.org/trusted-publishers
 and [MCP Registry GitHub Actions guide](https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/github-actions.mdx).
 
 For each release, synchronize the version in `pyproject.toml`, the source
-fallback in `mcp_biomodelling_servers/__init__.py`, all four `server.json`
+fallback in `mcp_biomodelling_servers/__init__.py`, all five `server.json`
 files, including their pinned `--from` arguments, and every plugin under
 `plugins/<name>/`: the `version` in `plugin.json` and `.claude-plugin/plugin.json`
 and the `--from` pin in `mcp.json` and `.claude-plugin/mcp.json`. Add an entry
@@ -356,11 +373,11 @@ projects for details.
 
 ### Artifact storage and ordinary import provenance
 
-All four servers write to
+All five servers write to
 `$MCP_BIOMODELLING_ARTIFACT_ROOT/<server>/<session_id>/` when the environment
 variable is set to an absolute directory. Otherwise they use
 `${XDG_CACHE_HOME:-~/.cache}/mcp-biomodelling/artifacts/<server>/<session_id>/`.
-Server namespaces are `NeKo`, `MaBoSS`, `PhysiCell`, and `BioMASS`. Set the variable
+Server namespaces are `NeKo`, `MaBoSS`, `PhysiCell`, `BioMASS`, and `PROFILE`. Set the variable
 before starting a server and keep it stable for that process. The default never
 writes into the package installation. The root-level `artifact_manager` import
 remains available as a compatibility shim for the packaged shared helper.
@@ -426,6 +443,7 @@ the NeKo history that a curation companion needs):
 | --- | --- | --- | --- |
 | NeKo → MaBoSS handoff | `2.1` | `2.0` | `1.0`, `2.0` |
 | MaBoSS → PhysiCell handoff | `2.1` | not applicable | `1.0`, `2.0` |
+| MaBoSS ↔ PROFILE and PROFILE → PhysiCell handoffs | `2.1` | not applicable | — |
 | NeKo → BioMASS handoff | `2.0` | `1.0` | `1.0` |
 | Source-lineage sidecar | `2.1` (NeKo) | `2.0` (MaBoSS, legacy NeKo) | `1.0`, `2.0` |
 | Source-import record | `2.0` | `2.0` | `1.0` |

@@ -14,6 +14,7 @@ REGISTRY_MANIFESTS = (
     PROJECT_ROOT / "MaBoSS" / "server.json",
     PROJECT_ROOT / "PhysiCell" / "server.json",
     PROJECT_ROOT / "BioMASS" / "server.json",
+    PROJECT_ROOT / "PROFILE" / "server.json",
 )
 PACKAGE_NAME = "mcp-biomodelling-servers"
 

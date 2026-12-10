@@ -5,10 +5,10 @@ import json
 import time
 from pathlib import Path
 
+import maboss
 import pytest
 from mcp import Client
 
-import maboss
 from MaBoSS import server as maboss_server
 from mcp_biomodelling_servers.handoff import (
     load_handoff_manifest,

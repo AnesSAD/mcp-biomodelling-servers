@@ -7,7 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from PROFILE.services import cohort
-from PROFILE.services.cohort import CohortRun, estimate_cost, plan_cohort, read_journal, resolve_settings
+from PROFILE.services.cohort import (
+    CohortRun,
+    estimate_cost,
+    plan_cohort,
+    read_journal,
+    resolve_settings,
+)
 from PROFILE.services.model import load_model
 from PROFILE.services.profiles import build_profile, parse_table
 from PROFILE.session_manager import ProfileSession

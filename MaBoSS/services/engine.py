@@ -40,7 +40,7 @@ def install(pymaboss) -> None:
     stored_result = importlib.import_module(pymaboss.__name__ + ".results.storedresult").StoredResult
     simulation_type = pymaboss.Simulation
 
-    class EngineResult(stored_result):
+    class EngineResult(stored_result):  # type: ignore[valid-type, misc]
         """Saved cmaboss outputs with the attributes of a file-backed Result."""
 
         def __init__(self, path: Path, completed: subprocess.CompletedProcess):

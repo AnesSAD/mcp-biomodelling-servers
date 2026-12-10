@@ -1,7 +1,7 @@
 """Prompt and static documentation resource registrations for PROFILE."""
 
 from ..app import mcp
-from ..guidance import PROFILE_AGENT_MANUAL
+from ..guidance import PROFILE_AGENT_MANUAL, PROFILE_PERSONALIZATION_METHODS
 
 
 @mcp.prompt(
@@ -12,6 +12,18 @@ from ..guidance import PROFILE_AGENT_MANUAL
 def profile_workflow_prompt() -> str:
     """Return the PROFILE workflow and operating rules."""
     return PROFILE_AGENT_MANUAL
+
+
+@mcp.resource(
+    uri="docs://profile/personalization_methods",
+    name="PROFILE Personalization Methods",
+    title="PROFILE personalization methods",
+    description="Profile kinds and exactly how each one changes a patient's model.",
+    mime_type="text/markdown",
+)
+def profile_personalization_methods_resource() -> str:
+    """Return the profile kinds and personalization rules."""
+    return PROFILE_PERSONALIZATION_METHODS
 
 
 @mcp.resource(

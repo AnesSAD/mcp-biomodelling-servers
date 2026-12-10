@@ -52,6 +52,8 @@ EXPECTED_NAMED_OUTPUTS = {
         "run_simulation": "MaBoSSSimulationRunResult",
         "export_maboss_bnd_cfg": "MaBoSSModelExportResult",
         "export_maboss_handoff": "MaBoSSHandoffExportResult",
+        "export_maboss_profile_handoff": "MaBoSSProfileHandoffExportResult",
+        "import_profile_handoff": "MaBoSSPatientModelImportResult",
         "export_handoff_bundle": "MaBoSSHandoffBundle",
         "get_maboss_nodes": "MaBoSSNodeListResult",
         "get_maboss_initial_state": "MaBoSSInitialStateResult",
@@ -91,6 +93,9 @@ EXPECTED_NAMED_OUTPUTS = {
         "list_sessions": "ProfileSessionListResult",
         "list_artifact_sessions": "ProfileArtifactSessionListResult",
         "load_model": "ModelLoadResult",
+        "import_maboss_handoff": "HandoffModelLoadResult",
+        "export_patient_model": "PatientModelExportResult",
+        "export_handoff_bundle": "ProfileHandoffBundle",
         "inspect_model": "ModelInspectionResult",
         "load_profile": "ProfileLoadResult",
         "list_profiles": "ProfileListResult",
@@ -104,6 +109,11 @@ EXPECTED_NAMED_OUTPUTS = {
         "compare_groups": "GroupComparisonResult",
         "plot_cohort": "CohortPlotResult",
         "export_cohort_results": "CohortExportResult",
+        "screen_treatments": "ScreenStartResult",
+        "get_screen_status": "ScreenStatusResult",
+        "cancel_screen": "ScreenStatusResult",
+        "resume_screen": "ScreenStatusResult",
+        "get_screen_results": "ScreenResultsResult",
         "list_generated_files": "ProfileArtifactFileListResult",
         "clean_generated_files": "ProfileArtifactCleanupResult",
     },
@@ -135,11 +145,11 @@ EXPECTED_NAMED_OUTPUTS = {
 }
 
 EXPECTED_TOOL_COUNTS = {
-    "MaBoSS": 26,
+    "MaBoSS": 28,
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
-    "PROFILE": 21,
+    "PROFILE": 29,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {
@@ -297,7 +307,7 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
         title: sorted(uses) for title, uses in uses_by_title.items() if len(uses) > 1
     }
     assert Counter(map(len, duplicated_titles.values())) == Counter(
-        {4: 3, 2: 1, 9: 1, 5: 2, 3: 1}
+        {4: 3, 2: 1, 9: 1, 5: 2, 3: 2}
     )
     assert duplicated_titles == {
         "CellConfigurationResult": sorted(["PhysiCell.configure_cell_parameters", "PhysiCell.configure_physiboss_settings", "PhysiCell.add_physiboss_output_link",
@@ -330,6 +340,11 @@ def test_schema_titles_are_unique_except_for_intentional_aliases() -> None:
             "PROFILE.cancel_cohort_run",
             "PROFILE.get_cohort_status",
             "PROFILE.resume_cohort_run",
+        ],
+        "ScreenStatusResult": [
+            "PROFILE.cancel_screen",
+            "PROFILE.get_screen_status",
+            "PROFILE.resume_screen",
         ],
         "PhysiCellWorkflowStatusResult": [
             "PhysiCell.get_simulation_summary",

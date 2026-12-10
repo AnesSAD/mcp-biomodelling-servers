@@ -294,13 +294,16 @@ def personalize(
 def apply_changes(model: LoadedModel, changes: list[Change]):
     """Return a copy of the generic simulation with ``changes`` applied, in order.
 
-    The generic model is never modified. Each ``istate`` change sets P(node = 1) and
-    P(node = 0) = 1 - P(node = 1).
+    The generic model is never modified, including by later calls such as ``mutate`` on the
+    copy (which appends to the simulation's mutation list). Each ``istate`` change sets
+    P(node = 1) and P(node = 0) = 1 - P(node = 1).
     """
     base = model.simulation
     simulation = copy(base)
     simulation.network = base.network.copy()
     simulation.param = copy(base.param)
+    simulation.mutations = list(base.mutations)
+    simulation.mutationTypes = dict(base.mutationTypes)
     for change in changes:
         if change.parameter == ISTATE:
             simulation.network.set_istate(change.node, [1 - change.after, change.after])

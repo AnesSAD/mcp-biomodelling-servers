@@ -9,10 +9,12 @@ import hashlib
 import io
 import json
 import re
+from pathlib import Path
 
-from .boolean_readouts import NAME
+from .boolean_readouts import NAME, validate_boolean_rule
 
 PARAMETER = re.compile(r"\$" + NAME)
+PROVENANCE_PREFIX = "// MCP_READOUTS_V1 "
 COEFFICIENT = r"(?:\$[A-Za-z_][A-Za-z_0-9]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
 # The standard conditional rate forms, in which @logic alone gates switching.
 CONDITIONAL_RATE = {
@@ -31,6 +33,39 @@ def model_revision(sim, readouts=None):
     raw = json.dumps([bnd.getvalue(), cfg.getvalue(), readouts or {}], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
+
+
+def print_bnd_with_readouts(sim, readouts, out):
+    """Write the BND with its readout definitions, so that its checksum covers them."""
+    if readouts:
+        record = {"definitions": readouts, "source_model_revision": model_revision(sim, readouts)}
+        print(PROVENANCE_PREFIX + json.dumps(record, sort_keys=True), file=out)
+    sim.print_bnd(out=out)
+
+
+def read_readouts(path, sim):
+    """Return the readout definitions a BND carries, after checking them against the model."""
+    records = {}
+    for line in Path(path).read_text().splitlines():
+        if line.startswith(PROVENANCE_PREFIX):
+            if records:
+                raise ValueError("Multiple readout provenance records")
+            payload = json.loads(line[len(PROVENANCE_PREFIX):])
+            records = payload.get("definitions", payload)
+    if not isinstance(records, dict):
+        raise ValueError("Invalid readout provenance")
+    if not records:
+        return {}
+    core = set(sim.network) - set(records)
+    for name, record in records.items():
+        if name not in sim.network or record.get("origin") != "readout":
+            raise ValueError("Readout provenance does not match the loaded model")
+        if record.get("rule") != sim.network[name].logExp:
+            raise ValueError("Readout rule differs from its provenance")
+        validate_boolean_rule(record["rule"], core)
+        if any(name in re.findall(NAME, str(sim.network[n])) for n in core):
+            raise ValueError("Readout feedback into the core is prohibited")
+    return records
 
 
 def inspect_nodes(sim, names, readouts=None):

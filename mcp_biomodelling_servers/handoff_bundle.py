@@ -25,8 +25,7 @@ from .handoff import (
     _HANDOFF_ADAPTER,
     MAX_V2_HANDOFF_MANIFEST_BYTES,
     HandoffArtifact,
-    MaBoSSToPhysiCellHandoffManifest,
-    NeKoToMaBoSSHandoffManifest,
+    ModelHandoffManifest,
     load_handoff_manifest,
     local_handoff_blob_path,
     manifest_artifacts,
@@ -42,14 +41,15 @@ MAX_HANDOFF_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_HANDOFF_BUNDLE_BLOBS = 64
 
 BundleHandoffType: TypeAlias = Literal[
-    "neko-to-maboss", "maboss-to-physicell", "neko-to-biomass"
+    "neko-to-maboss",
+    "maboss-to-physicell",
+    "neko-to-biomass",
+    "maboss-to-profile",
+    "profile-to-maboss",
+    "profile-to-physicell",
 ]
 Sha256: TypeAlias = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-AnyHandoffManifest: TypeAlias = (
-    NeKoToMaBoSSHandoffManifest
-    | MaBoSSToPhysiCellHandoffManifest
-    | NeKoToBioMASSHandoffManifest
-)
+AnyHandoffManifest: TypeAlias = ModelHandoffManifest | NeKoToBioMASSHandoffManifest
 
 
 class HandoffBundle(StructuredOutputModel):
@@ -59,7 +59,7 @@ class HandoffBundle(StructuredOutputModel):
         HANDOFF_BUNDLE_SCHEMA_NAME
     )
     schema_version: Literal["1.0"] = "1.0"
-    server: Literal["NeKo", "MaBoSS"] = Field(description="Server that produced the bundle.")
+    server: Literal["NeKo", "MaBoSS", "PROFILE"] = Field(description="Server that produced the bundle.")
     handoff_type: BundleHandoffType
     manifest_name: str = Field(
         min_length=6,
@@ -93,11 +93,21 @@ class MaBoSSHandoffBundle(HandoffBundle):
     server: Literal["MaBoSS"] = "MaBoSS"
 
 
+class ProfileHandoffBundle(HandoffBundle):
+    """Handoff bundle produced by PROFILE."""
+
+    server: Literal["PROFILE"] = "PROFILE"
+
+
 _PRODUCERS = {
     "neko-to-maboss": "NeKo",
     "neko-to-biomass": "NeKo",
     "maboss-to-physicell": "MaBoSS",
+    "maboss-to-profile": "MaBoSS",
+    "profile-to-maboss": "PROFILE",
+    "profile-to-physicell": "PROFILE",
 }
+_BUNDLE_MODELS = {"NeKo": NeKoHandoffBundle, "MaBoSS": MaBoSSHandoffBundle, "PROFILE": ProfileHandoffBundle}
 
 
 def _parse_manifest(raw: bytes) -> AnyHandoffManifest:
@@ -124,9 +134,7 @@ def _direct_artifacts(manifest: AnyHandoffManifest) -> tuple[HandoffArtifact, ..
 
 
 def _parent_reference(manifest: AnyHandoffManifest) -> HandoffArtifact | None:
-    if isinstance(manifest, MaBoSSToPhysiCellHandoffManifest):
-        return manifest.parent_manifest
-    return None
+    return getattr(manifest, "parent_manifest", None)
 
 
 def _read_verified(artifact: HandoffArtifact) -> bytes:
@@ -186,12 +194,7 @@ def build_handoff_bundle(
             f"Handoff closure is {total} bytes; bundles are limited to "
             f"{MAX_HANDOFF_BUNDLE_BYTES} bytes."
         )
-    model = (
-        NeKoHandoffBundle
-        if _PRODUCERS[manifest.handoff_type] == "NeKo"
-        else MaBoSSHandoffBundle
-    )
-    return model(
+    return _BUNDLE_MODELS[_PRODUCERS[manifest.handoff_type]](
         handoff_type=manifest.handoff_type,
         manifest_name=path.name,
         manifest_sha256=hashlib.sha256(raw).hexdigest(),
@@ -256,16 +259,19 @@ def _store_blob(digest: str, name: str, data: bytes) -> Path:
 def materialize_handoff_bundle(
     bundle: HandoffBundle,
     *,
-    expected_handoff_type: BundleHandoffType,
+    expected_handoff_type: BundleHandoffType | tuple[BundleHandoffType, ...],
 ) -> Path:
     """Verify every blob and store the closure; return the local manifest path.
 
     The returned manifest is byte-identical to the producer's. Callers load it
     with the normal path-based loaders, which re-verify every artifact.
     """
-    if bundle.handoff_type != expected_handoff_type:
+    expected = (
+        (expected_handoff_type,) if isinstance(expected_handoff_type, str) else expected_handoff_type
+    )
+    if bundle.handoff_type not in expected:
         raise ValueError(
-            f"Expected a {expected_handoff_type!r} bundle, found "
+            f"Expected a {' or '.join(map(repr, expected))} bundle, found "
             f"{bundle.handoff_type!r}."
         )
     if bundle.server != _PRODUCERS[bundle.handoff_type]:
@@ -318,7 +324,7 @@ def resolve_handoff_source(
     manifest_path: str | None,
     handoff_bundle: HandoffBundle | None,
     *,
-    expected_handoff_type: BundleHandoffType,
+    expected_handoff_type: BundleHandoffType | tuple[BundleHandoffType, ...],
 ) -> str:
     """Return the manifest path to load from exactly one path or bundle argument."""
     if (manifest_path is None) == (handoff_bundle is None):

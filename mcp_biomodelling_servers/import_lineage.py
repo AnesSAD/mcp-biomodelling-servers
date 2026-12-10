@@ -23,6 +23,8 @@ from .handoff import (
     ArtifactRole,
     HandoffArtifact,
     MaBoSSToPhysiCellHandoffManifest,
+    MaBoSSToProfileHandoffManifest,
+    ModelHandoffManifest,
     NeKoToMaBoSSHandoffManifest,
     SourceImport,
     handoff_artifact,
@@ -314,7 +316,7 @@ class _Evidence:
             raise ValueError("Ancestry manifest must be an object.")
         if data.get("schema_version") == "1.0" and len(raw) > MAX_HANDOFF_MANIFEST_BYTES:
             raise ValueError("v1 ancestry manifest exceeds size limit.")
-        parsed: SourceExport | NeKoToMaBoSSHandoffManifest | MaBoSSToPhysiCellHandoffManifest
+        parsed: SourceExport | ModelHandoffManifest
         if data.get("schema_name") == "mcp-biomodelling-source-lineage":
             parsed = SourceExport.model_validate(data, context={"ancestry_snapshot": True})
             candidates = [parsed.artifact] + ([parsed.curation_file] if parsed.curation_file else [])
@@ -334,7 +336,7 @@ class _Evidence:
             self.read(artifact, allow_live=allow_live)
             if artifact.role == "parent_manifest":
                 _, _, stage_parent = self.parent(artifact, depth + 1, allow_live=allow_live)
-                if isinstance(parsed, MaBoSSToPhysiCellHandoffManifest):
+                if isinstance(parsed, (MaBoSSToPhysiCellHandoffManifest, MaBoSSToProfileHandoffManifest)):
                     if getattr(stage_parent, "handoff_type", None) != "neko-to-maboss":
                         raise ValueError("Invalid ancestry stage-parent type.")
                     if parsed.lineage != [stage_parent.source]:

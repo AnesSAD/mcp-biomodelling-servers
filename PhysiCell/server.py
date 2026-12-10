@@ -735,7 +735,8 @@ def import_maboss_handoff(
         Optional[NonEmptyString],
         Field(
             description=(
-                "Path to a `maboss-to-physicell` handoff manifest. The "
+                "Path to a `maboss-to-physicell` (MaBoSS) or `profile-to-physicell` "
+                "(PROFILE patient model) handoff manifest. The "
                 "manifest and its complete artifact lineage are verified. "
                 "Omit when passing handoff_bundle."
             )
@@ -764,20 +765,20 @@ def import_maboss_handoff(
         Optional[HandoffBundle],
         Field(
             description=(
-                "Object returned by MaBoSS export_handoff_bundle, for servers "
-                "that cannot read MaBoSS's files. Use instead of manifest_path."
+                "Object returned by MaBoSS or PROFILE export_handoff_bundle, for servers "
+                "that cannot read the producer's files. Use instead of manifest_path."
             )
         ),
     ] = None,
 ) -> Annotated[CallToolResult, PhysiCellHandoffImportResult]:
-    """Verify and atomically attach a typed MaBoSS handoff through PhysiBoSS."""
+    """Verify and atomically attach a typed MaBoSS or PROFILE handoff through PhysiBoSS."""
     session = _require_configuration(session_id)
     _require_physiboss()
     text, payload = _import_maboss_handoff_transaction(
         session=session,
         manifest_path=resolve_handoff_source(
             manifest_path, handoff_bundle,
-            expected_handoff_type="maboss-to-physicell",
+            expected_handoff_type=("maboss-to-physicell", "profile-to-physicell"),
         ),
         artifact_prefix=artifact_prefix,
         replace_existing=replace_existing,

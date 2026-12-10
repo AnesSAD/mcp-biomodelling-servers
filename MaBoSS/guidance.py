@@ -6,7 +6,8 @@ MABOSS_SERVER_INSTRUCTIONS = (
     "`import_neko_handoff` for a typed NeKo transfer, then inspect node names "
     "and restrict output nodes to the smallest biologically meaningful set "
     "before `run_simulation()` to control the exponential state space. Use "
-    "`export_maboss_handoff` for a provenance-preserving PhysiCell transfer. "
+    "`export_maboss_handoff` for a provenance-preserving PhysiCell transfer, and "
+    "`export_maboss_profile_handoff` to personalize the model per patient in PROFILE. "
     "Read `docs://maboss/agent_manual` or use `maboss_workflow_prompt` for the "
     "complete workflow."
 )
@@ -35,6 +36,12 @@ MABOSS_AGENT_MANUAL = """
     snapshots the current model, parameters, outputs, optional result, and
     complete NeKo lineage. If PhysiCell cannot read this server's files, pass
     `export_handoff_bundle(manifest_path)`'s result as its `handoff_bundle`.
+13. **PROFILE personalization:** `export_maboss_profile_handoff()` sends the
+    current model (rules, rates, states, mutations, settings, outputs) to
+    PROFILE's `import_maboss_handoff`. To inspect or edit one patient's model,
+    load it back with `import_profile_handoff(manifest_path=...)`; its patient
+    and treatment record is kept in a later PhysiCell handoff, and it cannot be
+    sent to PROFILE again as a generic model.
 
 > **State space warning:** A network with N nodes produces up to 2^N possible Boolean states.
 > Always call `set_maboss_output_nodes` to restrict outputs before `run_simulation`.
@@ -44,7 +51,7 @@ MABOSS_AGENT_MANUAL = """
 ## 2. Tool Categories
 * **Session management:** `create_session`, `list_sessions`, `set_default_session`, `delete_session`
 * **Pipeline:** `import_neko_handoff`, `bnet_to_bnd_and_cfg`, `build_simulation`, `run_simulation`
-* **Handoff:** `import_neko_handoff`, `export_maboss_handoff`, `export_handoff_bundle`
+* **Handoff:** `import_neko_handoff`, `export_maboss_handoff`, `export_maboss_profile_handoff`, `import_profile_handoff`, `export_handoff_bundle`
 * **Inspection (read, no side effects):** `get_maboss_nodes`, `get_maboss_initial_state`, `get_maboss_logical_rules`, `get_maboss_mutations`, `update_maboss_parameters` (no args)
 * **Configuration:** `update_maboss_parameters`, `set_maboss_output_nodes`, `set_maboss_initial_state`
 * **Analysis:** `get_simulation_result`, `simulate_mutation`, `visualize_network_trajectories`

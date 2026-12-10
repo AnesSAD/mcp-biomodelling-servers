@@ -74,7 +74,9 @@ analysis to revise one cell type or cell-type/substrate pair.
 Preferred typed workflow:
 
 1. Export a `maboss-to-physicell` handoff from MaBoSS for the intended cell
-   type.
+   type. A PROFILE patient model (`export_patient_model` with
+   `format="physicell_handoff"`, a `profile-to-physicell` manifest) is imported
+   the same way; it records the patient and the treatment.
 2. Import it with `import_maboss_handoff()`. The tool verifies and copies the
    complete NeKo/MaBoSS lineage, then atomically attaches the model. If this
    server cannot read MaBoSS's files, pass `handoff_bundle` (from MaBoSS

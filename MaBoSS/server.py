@@ -35,6 +35,7 @@ from mcp_biomodelling_servers.handoff import (
     MaBoSSSimulationHandoff,
     MaBoSSToPhysiCellHandoffManifest,
     NeKoToMaBoSSHandoffManifest,
+    PatientModelOrigin,
     PhysiCellTarget,
     bnd_node_names,
     bnet_node_names,
@@ -97,6 +98,7 @@ from .services.artifacts import (
     rollback_artifacts as _rollback_artifacts,
 )
 from .services.handoff import (
+    neko_ancestry,
     handoff_parameters as _handoff_parameters,
     maboss_package_version as _maboss_package_version,
 )
@@ -153,6 +155,7 @@ from .services.runs import effective_configuration, load_run, run_table, record_
 from .services.model import RateEdit, edit_rates, inspect_nodes, model_revision, print_bnd_with_readouts, read_readouts
 from .tools.curation import edit_maboss_readouts  # noqa: F401
 from .tools.handoff_bundle import export_handoff_bundle  # noqa: F401
+from .tools.profile_handoff import export_maboss_profile_handoff, import_profile_handoff  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -1086,36 +1089,23 @@ def export_maboss_handoff(
             + ", ".join(unknown_outputs)
         )
 
-    parent_manifest = None
-    parent_manifest_file = None
-    lineage = []
-    inherited_context = None
-    renamed_nodes: list[str] = []
-    node_renames: dict[str, str] = {}
-    duplicate_rules_removed: list[str] = []
-    if sess.upstream_neko_manifest_path is not None:
-        loaded_parent = load_handoff_manifest(
-            sess.upstream_neko_manifest_path,
-            expected_handoff_type="neko-to-maboss",
-            verify_artifacts=True,
-        )
-        if not isinstance(loaded_parent, NeKoToMaBoSSHandoffManifest):
-            raise ValueError(
-                "The session's upstream handoff is not a NeKo manifest."
-            )
-        parent_manifest = loaded_parent
-        parent_manifest_file = handoff_artifact(
-            sess.upstream_neko_manifest_path,
-            server="NeKo",
-            session_id=loaded_parent.source.session_id,
-            role="parent_manifest",
-        )
-        lineage = [loaded_parent.source]
-        inherited_context = loaded_parent.biological_context
-        renamed_nodes = list(loaded_parent.network.renamed_nodes)
-        node_renames = dict(loaded_parent.network.node_renames)
-        duplicate_rules_removed = list(
-            loaded_parent.network.duplicate_rules_removed
+    ancestry = neko_ancestry(sess.upstream_neko_manifest_path)
+    parent_manifest = ancestry.parent_manifest
+    parent_manifest_file = ancestry.parent_manifest_file
+    lineage = ancestry.lineage
+    inherited_context = ancestry.biological_context
+    renamed_nodes = ancestry.renamed_nodes
+    node_renames = ancestry.node_renames
+    duplicate_rules_removed = ancestry.duplicate_rules_removed
+    patient_model = None
+    if sess.patient_import is not None:
+        patient_manifest, patient_digest = sess.patient_import
+        inherited_context = patient_manifest.biological_context
+        patient_model = PatientModelOrigin(
+            personalization=patient_manifest.personalization,
+            profile_session_id=patient_manifest.source.session_id,
+            manifest_sha256=patient_digest,
+            model_changed_since_import=model_revision(sess.sim, sess.readouts) != patient_manifest.model_revision,
         )
 
     context = (
@@ -1279,6 +1269,7 @@ def export_maboss_handoff(
             bnd_file=bnd_file,
             cfg_file=cfg_file,
             parent_manifest=parent_manifest_file,
+            patient_model=patient_model,
             simulation=MaBoSSSimulationHandoff(
                 parameters=parameters,
                 simulation_summary=summary,

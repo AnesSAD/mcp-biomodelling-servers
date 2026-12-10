@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from mcp_biomodelling_servers.handoff import HandoffArtifact
 from mcp_biomodelling_servers.structured_outputs import (
     ActiveSessionSummary,
     ArtifactCleanupResult,
@@ -94,6 +95,36 @@ class ModelLoadResult(StructuredOutputModel):
     )
     settings: dict[str, float]
     warnings: list[str]
+
+
+class HandoffModelLoadResult(ModelLoadResult):
+    """Result of ``import_maboss_handoff``: the loaded model and where it came from."""
+
+    source_manifest_file: HandoffArtifact
+    source_session_id: str = Field(description="MaBoSS session that exported the model.")
+    lineage: list[str] = Field(description="Upstream servers and sessions, oldest first.")
+    biological_context: str | None = None
+
+
+class PatientModelExportResult(StructuredOutputModel):
+    """Result of ``export_patient_model``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    format: Literal["bnd_cfg", "maboss_handoff", "physicell_handoff"]
+    handoff_type: Literal["profile-to-maboss", "profile-to-physicell"] | None
+    patient_id: str = Field(description="The ID written in the export (a pseudonym when pseudonymized).")
+    patient_id_kind: Literal["cohort_identifier", "pseudonym"]
+    identifier_note: str
+    treatment: str | None
+    change_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    output_nodes: NameList
+    model_revision: str
+    bnd_file: ArtifactFileSummary
+    cfg_file: ArtifactFileSummary
+    manifest_file: ArtifactFileSummary | None = None
+    provenance_file: ArtifactFileSummary | None = None
 
 
 class NodeDetail(StructuredOutputModel):
@@ -294,7 +325,11 @@ COHORT_STATE = Literal["running", "completed", "cancelled", "failed"]
 class CohortCostSummary(StructuredOutputModel):
     """Estimated cost: runs x sample_count x (max_time / time_tick) x nodes."""
 
-    runs: int = Field(ge=1, description="Simulations: the patients plus the WT reference.")
+    runs: int = Field(
+        ge=1,
+        description="Simulations to run: a cohort run's patients plus the WT reference; a screen's baselines plus "
+        "every treated model.",
+    )
     node_count: int = Field(ge=1)
     sample_count: int = Field(ge=1)
     ticks: float = Field(gt=0, description="max_time / time_tick")
@@ -526,5 +561,168 @@ class CohortExportResult(StructuredOutputModel):
     files: list[ArtifactFileSummary] = Field(max_length=3)
     patients_without_line: int = Field(
         ge=0, description="profile_txt only: failed or pending patients, which the original format cannot hold."
+    )
+    notes: list[str]
+
+
+# ---------------------------------------------------------------------------
+# Treatment screening (spec 06)
+# ---------------------------------------------------------------------------
+
+SCREEN_VIEW = Literal["cohort", "patient"]
+EFFECT = Literal["inhibit", "activate"]
+DIRECTION = Literal["increase", "decrease"]
+SCREEN_PAIR_STATUS = Literal["ok", "failed", "pending", "blocked"]
+
+
+class PerturbationRecord(StructuredOutputModel):
+    node: str
+    effect: EFFECT
+    strength: float = Field(description="1.0: the node is locked OFF (inhibit) or ON (activate).")
+
+
+class GoalRecord(StructuredOutputModel):
+    output: str
+    direction: DIRECTION
+
+
+class TreatmentRecord(StructuredOutputModel):
+    name: str
+    perturbations: list[PerturbationRecord]
+
+
+class ScreenStartResult(StructuredOutputModel):
+    """Result of ``screen_treatments``: the screen is working in the background."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    screen_id: str
+    state: COHORT_STATE
+    model_revision: str
+    source_cohort_run_id: str | None = Field(description="The cohort run whose personalization and settings were reused.")
+    profiles: list[ProfileRef]
+    rate_factor: float | None
+    reset_inputs_to: float | None
+    objective: list[GoalRecord]
+    patient_count: int = Field(ge=1)
+    treatment_count: int = Field(ge=1)
+    treatments: list[TreatmentRecord] = Field(max_length=100, description="The first 100 treatments, in screen order.")
+    excluded_patients: NameList = Field(
+        description="Patients in some selected profile but not in all of them (left out)."
+    )
+    patients_without_values: NameList = Field(
+        description="Selected patients with no value that changes the model (their model is the generic one)."
+    )
+    settings: CohortSettingsSummary
+    cost: CohortCostSummary
+    manifest_file: str
+    journal_file: str
+    warnings: list[str]
+
+
+class ScreenFailure(StructuredOutputModel):
+    patient_id: str
+    treatment: str | None = Field(description="Null for the untreated baseline.")
+    error: str
+    diagnostic: str
+
+
+class BaselineCounts(StructuredOutputModel):
+    done: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+
+
+class TreatedCounts(StructuredOutputModel):
+    total: int = Field(ge=0, description="Patients x treatments.")
+    done: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    blocked: int = Field(
+        ge=0, description="Not simulated because the patient's baseline failed (see resume_screen)."
+    )
+
+
+class ScreenStatusResult(StructuredOutputModel):
+    """Result of ``get_screen_status``, ``cancel_screen`` and ``resume_screen``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    screen_id: str
+    state: COHORT_STATE
+    patients: int = Field(ge=0)
+    treatments: int = Field(ge=0)
+    baselines: BaselineCounts = Field(description="Untreated simulations, one per patient, done first.")
+    treated: TreatedCounts
+    elapsed_seconds: float = Field(ge=0)
+    eta_seconds: float | None = Field(description="Estimated time left; null when not running or not yet known.")
+    workers: int
+    attempts: int = Field(ge=1, description="Starts of the screen: 1 plus the number of resumes.")
+    failures: list[ScreenFailure] = Field(max_length=20, description="First failed simulations, in patient order.")
+    failed_total: int = Field(ge=0)
+    error: str | None
+    manifest_file: str
+    journal_file: str
+
+
+class TreatmentRanking(StructuredOutputModel):
+    """One treatment over the patients where its simulation and their baseline both succeeded."""
+
+    rank: int | None = Field(description="1 is best by mean score; null when no patient has a result yet.")
+    treatment: str
+    perturbations: list[PerturbationRecord]
+    n: int = Field(ge=0, description="Patients with a result.")
+    failed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    blocked: int = Field(ge=0)
+    mean_score: float | None
+    median_score: float | None
+    fraction_improved: float | None = Field(description="Share of the n patients whose score is above min_effect.")
+    mean_delta: dict[str, float | None] = Field(description="Mean over patients of treated minus untreated, per output.")
+    mean_outputs: dict[str, float | None] = Field(description="Mean final probability under the treatment, per output.")
+
+
+class PatientTreatmentRow(StructuredOutputModel):
+    """One treatment for one patient."""
+
+    rank: int | None = Field(description="1 is best for this patient; null unless status is ok.")
+    treatment: str
+    perturbations: list[PerturbationRecord]
+    status: SCREEN_PAIR_STATUS
+    outputs: dict[str, float | None] = Field(
+        description="Marginal probability that the output is ON at the last time point under the treatment."
+    )
+    delta: dict[str, float | None] = Field(description="Treated minus the patient's untreated model, per output.")
+    score: float | None = Field(description="Mean over the objective of the delta signed by its direction.")
+    error: str | None
+
+
+class ScreenResultsResult(StructuredOutputModel):
+    """Result of ``get_screen_results``: treatments ranked across the cohort, or for one patient."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    screen_id: str
+    state: COHORT_STATE
+    view: SCREEN_VIEW
+    objective: list[GoalRecord]
+    outputs: list[str]
+    patients: int = Field(ge=0)
+    treatments: int = Field(ge=0)
+    baselines: BaselineCounts
+    treated: TreatedCounts
+    baseline_mean: dict[str, float | None] = Field(description="Mean untreated probability over the patients with a baseline.")
+    ranking: list[TreatmentRanking] = Field(max_length=100, description="Filled for the cohort view.")
+    patient_id: str | None = Field(description="Set for the patient view.")
+    patient_baseline_status: Literal["ok", "failed", "pending"] | None
+    patient_baseline: dict[str, float | None] | None = Field(description="The patient's untreated outputs.")
+    pairs: list[PatientTreatmentRow] = Field(max_length=100, description="Filled for the patient view.")
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=0)
+    total_rows: int = Field(ge=0)
+    min_effect: float
+    noise_floor: float = Field(
+        description="About two standard errors of the difference of two probabilities estimated from "
+        "sample_count samples each (worst case): a conservative bound on sampling noise for one output."
     )
     notes: list[str]

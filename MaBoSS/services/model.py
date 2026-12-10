@@ -5,7 +5,6 @@ CFG and readout provenance; they identify models, not scientific approval.
 """
 from __future__ import annotations
 
-import json
 import re
 from copy import copy, deepcopy
 from typing import Literal
@@ -16,8 +15,13 @@ from mcp_biomodelling_servers.boolean_model import (  # noqa: F401  (re-exported
     COEFFICIENT,
     CONDITIONAL_RATE,
     PARAMETER,
+    PROVENANCE_PREFIX,
     inspect_nodes,
     model_revision,
+    read_readouts,
+)
+from mcp_biomodelling_servers.boolean_model import (
+    print_bnd_with_readouts as _print_bnd_with_readouts,
 )
 from mcp_biomodelling_servers.boolean_readouts import NAME, validate_boolean_rule
 from mcp_biomodelling_servers.structured_outputs import StructuredOutputModel
@@ -135,41 +139,9 @@ def edit_readouts(session, edits, expected_revision):
     return result
 
 
-PROVENANCE_PREFIX = "// MCP_READOUTS_V1 "
-
-
 def print_bnd_with_readouts(session, out):
     """Keep definitions inside the hash-verified BND across portable handoffs."""
-    if session.readouts:
-        print(PROVENANCE_PREFIX + json.dumps({"definitions": session.readouts, "source_model_revision": model_revision(session.sim, session.readouts)}, sort_keys=True), file=out)
-    session.sim.print_bnd(out=out)
-
-
-def read_readouts(path, sim):
-    from pathlib import Path
-    records = {}
-    for line in Path(path).read_text().splitlines():
-        if line.startswith(PROVENANCE_PREFIX):
-            if records:
-                raise ValueError("Multiple readout provenance records")
-            payload = json.loads(line[len(PROVENANCE_PREFIX):])
-            records = payload.get("definitions", payload)
-    if not isinstance(records, dict):
-        raise ValueError("Invalid readout provenance")
-    if not records:
-        return {}
-    core = set(sim.network) - set(records)
-    for name, record in records.items():
-        if name not in sim.network or record.get("origin") != "readout":
-            raise ValueError("Readout provenance does not match the loaded model")
-        if record.get("rule") != sim.network[name].logExp:
-            raise ValueError("Readout rule differs from its provenance")
-        validate_boolean_rule(record["rule"], core)
-        if any(name in re.findall(NAME, str(sim.network[n])) for n in core):
-            raise ValueError("Readout feedback into the core is prohibited")
-    return records
-
-
+    _print_bnd_with_readouts(session.sim, session.readouts, out)
 
 
 class ReadoutEditResult(StructuredOutputModel):

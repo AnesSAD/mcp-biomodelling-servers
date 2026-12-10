@@ -1791,6 +1791,8 @@ def test_all_maboss_tools_publish_safety_annotations() -> None:
         "run_simulation",
         "export_maboss_bnd_cfg",
         "export_maboss_handoff",
+        "export_maboss_profile_handoff",
+        "import_profile_handoff",
     }
     destructive = {"delete_session"}
     idempotent_destructive = {"clean_generated_files"}

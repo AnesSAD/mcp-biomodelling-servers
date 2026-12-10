@@ -12,6 +12,7 @@ A session also holds named, immutable profiles (spec 02).
 
 from __future__ import annotations
 
+import secrets
 import time
 import uuid
 from collections.abc import Iterator
@@ -23,6 +24,8 @@ from threading import Condition, RLock
 from .services.cohort import CohortRun
 from .services.model import LoadedModel
 from .services.profiles import Profile
+from .services.runs import BackgroundRun
+from .services.treatments import ScreenRun
 
 
 @dataclass
@@ -33,6 +36,9 @@ class ProfileSession:
     model: LoadedModel | None = None
     profiles: dict[str, Profile] = field(default_factory=dict)
     runs: dict[str, CohortRun] = field(default_factory=dict)
+    screens: dict[str, ScreenRun] = field(default_factory=dict)
+    # Original patient ID -> pseudonym, so that one patient keeps one pseudonym per session.
+    pseudonyms: dict[str, str] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
     _operation_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
@@ -77,42 +83,71 @@ class ProfileSession:
                 loaded = ", ".join(self.profiles) or "none"
                 raise ValueError(f"No profile named {name!r} in this session (loaded: {loaded}).") from None
 
-    def active_runs(self) -> list[CohortRun]:
+    def pseudonym_for(self, patient_id: str) -> str:
+        """A random stand-in for a patient ID. A hash would be reversible from known barcodes."""
         with self._operation_lock:
-            return [run for run in self.runs.values() if run.active]
+            if patient_id not in self.pseudonyms:
+                self.pseudonyms[patient_id] = f"patient-{secrets.token_hex(6)}"
+            return self.pseudonyms[patient_id]
+
+    def active_runs(self) -> list[BackgroundRun]:
+        """Background jobs still working: cohort runs and treatment screens."""
+        with self._operation_lock:
+            return [job for job in (*self.runs.values(), *self.screens.values()) if job.active]
+
+    def _admit(self, job: BackgroundRun) -> None:
+        """A session works on one background job at a time, whatever its kind."""
+        active = self.active_runs()
+        if active:
+            raise ValueError(
+                f"{active[0].label} {active[0].run_id} is still running in this session. Wait for it "
+                f"({active[0].status_tool}), or stop it with {active[0].cancel_tool}."
+            )
 
     def add_run(self, run: CohortRun) -> None:
-        """Store a run; a session works on one cohort at a time."""
+        """Store a run; a session works on one cohort or screen at a time."""
         with self._operation_lock:
-            active = self.active_runs()
-            if active:
-                raise ValueError(
-                    f"Cohort run {active[0].run_id} is still running in this session. Wait for it "
-                    "(get_cohort_status), or stop it with cancel_cohort_run."
-                )
+            self._admit(run)
             self.runs[run.run_id] = run
+            self._touch_unlocked()
+
+    def add_screen(self, screen: ScreenRun) -> None:
+        with self._operation_lock:
+            self._admit(screen)
+            self.screens[screen.run_id] = screen
             self._touch_unlocked()
 
     def get_run(self, run_id: str | None) -> CohortRun:
         """The run named ``run_id``, or the most recent one when it is omitted."""
         with self._operation_lock:
-            if not self.runs:
-                raise ValueError("No cohort run in this session. Start one with run_cohort().")
-            if run_id is None:
-                return list(self.runs.values())[-1]
-            matches = [rid for rid in self.runs if rid == run_id or rid.startswith(run_id)]
-            if len(matches) != 1:
-                raise ValueError(
-                    f"No cohort run {run_id!r} in this session (runs: {', '.join(self.runs)})."
-                )
-            return self.runs[matches[0]]
+            return self._lookup(self.runs, run_id, none="No cohort run in this session. Start one with run_cohort().",
+                                noun="cohort run", listing="runs")
+
+    def get_screen(self, screen_id: str | None) -> ScreenRun:
+        """The screen named ``screen_id``, or the most recent one when it is omitted."""
+        with self._operation_lock:
+            return self._lookup(self.screens, screen_id,
+                                none="No treatment screen in this session. Start one with screen_treatments().",
+                                noun="treatment screen", listing="screens")
+
+    @staticmethod
+    def _lookup(jobs: dict, job_id: str | None, *, none: str, noun: str, listing: str):
+        if not jobs:
+            raise ValueError(none)
+        if job_id is None:
+            return list(jobs.values())[-1]
+        matches = [jid for jid in jobs if jid == job_id or jid.startswith(job_id)]
+        if len(matches) != 1:
+            raise ValueError(f"No {noun} {job_id!r} in this session ({listing}: {', '.join(jobs)}).")
+        return jobs[matches[0]]
 
     def cancel_runs(self, *, wait: bool) -> None:
-        for run in list(self.runs.values()):
-            run.cancel()
+        jobs = [*self.runs.values(), *self.screens.values()]
+        for job in jobs:
+            job.cancel()
         if wait:
-            for run in list(self.runs.values()):
-                run.join()
+            for job in jobs:
+                job.join()
 
     def snapshot(self, *, is_default: bool) -> dict:
         """Return a consistent, serialization-safe view of this session."""

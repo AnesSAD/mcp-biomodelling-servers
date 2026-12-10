@@ -285,6 +285,17 @@ For a PhysiCell server that cannot read MaBoSS's files, call
 `import_maboss_handoff(handoff_bundle=...)`. The bundle also carries the NeKo
 parent manifest and its files.
 
+### MaBoSS and PROFILE
+
+`export_maboss_profile_handoff()` produces a `maboss-to-profile` handoff: the
+current BND and CFG, with the NeKo lineage when there is one. PROFILE's
+`import_maboss_handoff` loads it as the generic model to personalize per patient.
+
+`import_profile_handoff()` loads one patient's personalized (and possibly
+treated) model, exported by PROFILE, to inspect or edit it. A later
+`export_maboss_handoff` records the patient, the profile hashes and the changes,
+and says whether the model was changed after the import.
+
 Use `export_maboss_bnd_cfg()` when only standalone MaBoSS files are needed.
 Use `export_maboss_handoff()` when PhysiCell needs typed scientific context,
 integrity metadata, and provenance.
@@ -298,7 +309,8 @@ integrity metadata, and provenance.
 | Inspection | `get_maboss_nodes`, `get_maboss_initial_state`, `get_maboss_logical_rules`, `get_maboss_mutations` |
 | Configuration | `change_maboss_rule`, `edit_maboss_readouts`, `update_maboss_parameters`, `set_maboss_output_nodes`, `set_maboss_initial_state` |
 | Simulation and analysis | `run_simulation`, `simulate_mutation`, `get_simulation_result`, `visualize_network_trajectories` |
-| Export | `export_maboss_bnd_cfg`, `export_maboss_handoff`, `export_handoff_bundle` |
+| Export | `export_maboss_bnd_cfg`, `export_maboss_handoff`, `export_maboss_profile_handoff`, `export_handoff_bundle` |
+| PROFILE | `import_profile_handoff` |
 | Artifacts | `list_generated_files`, `clean_generated_files` |
 
 ## Resources and prompt

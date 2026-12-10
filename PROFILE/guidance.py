@@ -11,7 +11,12 @@ PROFILE_SERVER_INSTRUCTIONS = (
     "every change; nothing is simulated). Simulate the cohort with `run_cohort` (output nodes are "
     "required; it runs in the background, follow it with `get_cohort_status`), then read "
     "it with `get_cohort_results`, compare clinical groups with `compare_groups`, draw it "
-    "with `plot_cohort` and write it out with `export_cohort_results`. Personalized "
+    "with `plot_cohort` and write it out with `export_cohort_results`. Rank candidate "
+    "treatments on the personalized models with `screen_treatments` (an objective such as "
+    "Apoptosis up and Proliferation down is required; it runs in the background, follow it "
+    "with `get_screen_status` and read it with `get_screen_results`). A model can also come "
+    "from MaBoSS (`import_maboss_handoff`), and one patient's model can be sent to files, "
+    "MaBoSS or PhysiCell with `export_patient_model`. Personalized "
     "results are model predictions, not clinical advice. Read "
     "`docs://profile/agent_manual` or use `profile_workflow_prompt` for the "
     "complete workflow."
@@ -25,16 +30,12 @@ from the literature) with per-patient omics profiles, simulates the patients wit
 MaBoSS, and compares them. It is a port of the simulation half of
 sysbio-curie/PROFILE (Béal et al. 2018).
 
-> **Implementation status.** Model loading and inspection, profile loading, the
-> personalization preview, cohort runs and their results (tables, group
-> comparison, plots, exports) are available. Treatment screening and handoffs
-> are added in later releases of this server.
-
-## 1. Recommended workflow (available now)
+## 1. Recommended workflow
 1. **Session:** `create_session()`: one session per generic model.
 2. **Load the model:** `load_model(bnd_path=..., cfg_path=...)`, or pass the file
    content as `bnd_text` / `cfg_text` when this server cannot read your files.
-   A session holds exactly one model; use a new session for another model.
+   A session holds exactly one model; use a new session for another model. A model
+   coming from MaBoSS can be loaded with `import_maboss_handoff` instead (section 8).
 3. **Read the report:** node counts by kind, the suggested output nodes, nodes
    without `$u_X`/`$d_X` rate parameters, nodes with dual regulators, and the
    simulation settings.
@@ -52,6 +53,11 @@ sysbio-curie/PROFILE (Béal et al. 2018).
    returns a `cohort_run_id` at once; poll `get_cohort_status()`. See section 5.
 9. **Read the results:** `get_cohort_results()`, `compare_groups(...)`, `plot_cohort(...)`,
    `export_cohort_results()`. See section 6.
+10. **Screen treatments:** `screen_treatments(objective=[...], profiles=[...] | cohort_run_id=...,
+    treatments=[...] | candidate_nodes=[...])`, then `get_screen_status()` and
+    `get_screen_results()`. See section 7.
+11. **Export a patient's model:** `export_patient_model(patient_id, profiles=[...], format=...)`.
+    See section 8.
 
 ## 2. What PROFILE derives from the model
 * **Node kind.** `input`: rule is the node itself (an external signal).
@@ -205,13 +211,82 @@ failed patients (kept with their error). Pending and failed patients enter no st
 * Report differences with their size and the group sizes. A small p-value in a small group is weak
   evidence; these are model predictions.
 
-## 7. Tools
+## 7. Treatment screening
+`screen_treatments` asks which perturbations of a patient's model move chosen outputs the way you
+want, for one patient, several, or a whole cohort.
+* **A treatment** is a named set of node perturbations (1 to 5 nodes): `inhibit` locks the node OFF,
+  `activate` locks it ON (`strength` must be 1.0; partial effects are not supported). It is applied
+  **after** personalization, so it overrides what the patient's profile says about those nodes, and it
+  works on any node, including nodes without `$u_X`/`$d_X` parameters. Give explicit `treatments`
+  (`{name?, perturbations: [{node, effect}]}`; a missing name becomes e.g. `inhibit PI3K + inhibit AKT`),
+  or `candidate_nodes` with `mode` `single` (one treatment per node) or `pairs` (every pair of at most
+  20 nodes = 190 treatments) and an `effect`. At most 500 treatments. You supply node names: there is no
+  drug-to-node mapping.
+* **Objective** (required): outputs with a direction, e.g. `Apoptosis: increase`, `Proliferation: decrease`
+  (1 to 10 outputs; they are the outputs simulated). For each (patient, treatment): `outputs` (the marginal
+  probability of each being ON at the last time point), `delta` (that minus the patient's untreated
+  model) and `score`, the mean of the deltas signed +1 (increase) or -1 (decrease): **higher is better**.
+  A warning appears when a perturbed node is also an objective output: a locked output just takes the lock.
+* **Targets:** give `profiles` (+ `rate_factor`, `reset_inputs_to`, `patients` or `first_n`, settings), or
+  `cohort_run_id` to reuse that run's profiles, `rate_factor`, `reset_inputs_to`, patients and settings
+  (then omit those; you may narrow `patients` / `first_n` and override a setting). The screen simulates its own
+  baselines; it does not read the cohort's. All simulations share one seed.
+* **Cost.** Simulations = patients x (treatments + 1): each patient's untreated model, then every treated
+  one. The cohort cost guard applies to that total (refusal with the estimate; `confirm_large_run=true`).
+* **Background, like a cohort run.** `screen_treatments` returns a `screen_id`; `get_screen_status` shows
+  baselines and treated simulations done / failed / pending, elapsed and remaining time and the first
+  failures; `cancel_screen` and `resume_screen` work as for cohorts (same checks by hash). Baselines are
+  simulated first: if none succeeds the screen fails; a patient whose baseline failed has its treatments
+  **blocked** (not simulated) until `resume_screen` retries it. One background job (cohort run or screen)
+  per session at a time.
+* **Files:** `screen_<id>_manifest.json` (model revision, profile hashes, objective, treatments, settings,
+  seed, engine versions, times, patients) and `screen_<id>_results.jsonl` (one record per simulation).
+* **`get_screen_results(view=...)`**, from the saved journal, so it works while the screen runs (pending,
+  blocked and failed simulations enter no statistic): `cohort` (default) ranks treatments by mean score
+  with the median, the fraction of patients improved, the number of patients with a result and the mean
+  change per output; `patient` (with `patient_id`) ranks every treatment for one patient. Pages: `offset`,
+  `limit` (at most 100).
+* **Reading a ranking.** `fraction_improved` counts patients whose score is above `min_effect` (default 0).
+  Results come from sampled simulations, so the score of an ineffective treatment is rarely exactly 0 and,
+  with the default, it can still "improve" some patients through noise alone. `noise_floor` (about
+  1.4/sqrt(sample_count) for one output) is a conservative bound on that noise, since all simulations share
+  one seed: treat changes below it with caution, raise `min_effect` towards it, or raise `sample_count`,
+  before ranking close treatments. Report the size of effects and the number of patients. These are model
+  predictions: they do not establish that a drug or a patient would respond this way.
+
+## 8. Handoffs with MaBoSS and PhysiCell
+* **From MaBoSS.** In MaBoSS, `export_maboss_profile_handoff()`; here,
+  `import_maboss_handoff(manifest_path=...)` in an empty session. Checksums are verified and the
+  manifest becomes the recorded parent of every patient model exported from the session.
+* **One patient's model out.** `export_patient_model(patient_id, profiles, rate_factor?,
+  reset_inputs_to?, treatment?, format=..., outputs?)` writes the model that cohort runs and screens
+  simulate: **pass the same profiles, `rate_factor` and `reset_inputs_to` as the run**. Simulation
+  settings in the written `.cfg` are the generic model's, not a run's.
+  - `format="bnd_cfg"` (default): `.bnd`, `.cfg` and a `.provenance.json`.
+  - `format="maboss_handoff"`: then MaBoSS `import_profile_handoff`, to inspect or edit it.
+  - `format="physicell_handoff"` (needs `target_cell_type`, and `biological_context` unless the
+    imported model had one): then PhysiCell `import_maboss_handoff`.
+* **What travels.** The patient ID, profile names and hashes, `rate_factor`, `reset_inputs_to`, the
+  treatment and the list of changes and skipped values. No profile table is shipped.
+* **Identifiers.** The patient ID is a cohort identifier. `pseudonymize=true` writes a random
+  pseudonym instead (the same one for a patient throughout the session); tell the user which patient
+  it stands for, since the files do not say.
+* **Sandboxed hosts** (servers cannot read each other's files): call `export_handoff_bundle` on the
+  producing server and pass the result as `handoff_bundle` to the importing tool.
+
+## 9. Tools
 * **Sessions:** `create_session`, `list_sessions`, `list_artifact_sessions`,
   `set_default_session`, `delete_session`
-* **Model:** `load_model`, `inspect_model`
+* **Model:** `load_model`, `import_maboss_handoff`, `inspect_model`
 * **Profiles:** `load_profile`, `list_profiles`, `inspect_profile`
 * **Personalization:** `preview_personalization`
 * **Cohort:** `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run`
 * **Results:** `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results`
+* **Treatments:** `screen_treatments`, `get_screen_status`, `cancel_screen`, `resume_screen`, `get_screen_results`
+* **Handoffs:** `export_patient_model`, `export_handoff_bundle`
 * **Housekeeping:** `list_generated_files`, `clean_generated_files`
 """
+
+PROFILE_PERSONALIZATION_METHODS = "# PROFILE personalization methods\n\n" + PROFILE_AGENT_MANUAL[
+    PROFILE_AGENT_MANUAL.index("## 3. Patient profiles") : PROFILE_AGENT_MANUAL.index("## 5. Cohort runs")
+]

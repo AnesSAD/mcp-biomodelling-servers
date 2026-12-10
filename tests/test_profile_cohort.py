@@ -363,13 +363,12 @@ def test_a_session_works_on_one_cohort_at_a_time(model, mutants, tmp_path, engin
     assert session.get_run(None).run_id == "r2"
 
 
-def test_runs_leave_no_engine_directories_behind(model, mutants, tmp_path):
+def test_runs_leave_no_engine_directories_behind(model, mutants, tmp_path, monkeypatch):
     import tempfile
-    from pathlib import Path
 
-    def leftovers():
-        return {p.name for p in Path(tempfile.gettempdir()).glob("maboss-run-*")}
-
-    before = leftovers()
+    # A private temp root: other processes' MaBoSS runs share the system one.
+    engine_root = tmp_path / "engine-tmp"
+    engine_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(engine_root))
     execute(model, plan(model, [mutants], workers=2)[0], tmp_path)
-    assert leftovers() - before == set()
+    assert list(engine_root.glob("maboss-run-*")) == []

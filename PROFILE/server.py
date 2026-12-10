@@ -1,10 +1,13 @@
 """PROFILE MCP server: personalize a generic Boolean model per patient.
 
-Implemented so far (specs 01, 02 and 09, base): sessions, model loading and
-inspection, and patient profiles. Personalization, cohorts and treatments follow.
+Implemented so far (specs 01-06 and 09, base): sessions, model loading and
+inspection, patient profiles, personalization, cohort runs and results, and
+treatment screening, and handoffs with MaBoSS and PhysiCell (spec 08).
 """
 import logging
 import math
+import os
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -21,6 +24,13 @@ from mcp_biomodelling_servers.artifact_manager import (
     list_artifact_sessions as _list_artifact_sessions_on_disk,
 )
 from mcp_biomodelling_servers.boolean_model import inspect_nodes
+from mcp_biomodelling_servers.handoff import (
+    MaBoSSToProfileHandoffManifest,
+    handoff_artifact,
+    load_handoff_manifest,
+    verify_handoff_artifact,
+)
+from mcp_biomodelling_servers.handoff_bundle import HandoffBundle, resolve_handoff_source
 from mcp_biomodelling_servers.inline_sources import resolve_source_path
 from mcp_biomodelling_servers.structured_outputs import (
     ArtifactSessionSummary,
@@ -55,6 +65,7 @@ from .outputs import (
     PROFILE_KIND,
     ChangeRecord,
     CoverageSummary,
+    HandoffModelLoadResult,
     IgnoredColumn,
     MappingSummary,
     ModelInspectionResult,
@@ -91,9 +102,18 @@ from .services.profiles import (
 from .session_manager import ensure_session, session_manager
 from .tools import cohort as _cohort_tools  # noqa: F401  (registers the cohort tools)
 from .tools import (
+    handoffs as _handoff_tools,  # noqa: F401  (registers the export and bundle tools)
+)
+from .tools import (
     results as _results_tools,  # noqa: F401  (registers the results tools)
 )
-from .tools.guidance import (  # noqa: F401  (registers the prompt and resource)
+from .tools import (
+    screens as _screens_tools,  # noqa: F401  (registers the treatment screening tools)
+)
+from .tools import (
+    resources as _resources,  # noqa: F401  (registers the session resources)
+)
+from .tools.guidance import (  # noqa: F401  (registers the prompt and resources)
     profile_agent_manual_resource,
     profile_workflow_prompt,
 )
@@ -295,6 +315,11 @@ def _warnings(model: LoadedModel) -> list[str]:
             "Some rules have more than 20 variables; their regulators come from the signs of "
             "each occurrence and may overstate dual roles."
         )
+    if model.readouts:
+        warnings.append(
+            f"{len(model.readouts)} node(s) are MaBoSS summary readouts "
+            f"({', '.join(model.readouts)}); personalization treats them like any other node."
+        )
     if not model.declared_outputs:
         warnings.append(
             "The .cfg declares no output node. Choose output nodes before simulating "
@@ -351,6 +376,24 @@ def _report_text(report: ModelLoadResult) -> str:
     return "\n".join(lines)
 
 
+def _require_empty_session(sess) -> None:
+    if sess.model is not None:
+        raise ValueError(
+            "This session already holds a model. Create a new session with create_session() "
+            "to load another model, so that profiles and runs refer to one model revision."
+        )
+
+
+def _reggraph(path: str | None, text: str | None) -> str | None:
+    if path is not None and text is not None:
+        raise ValueError("Provide either reggraph_path or reggraph_text, not both.")
+    if path is None:
+        return text
+    if not Path(path).is_file():
+        raise ValueError(f"reggraph_path {path!r} is not a readable file; pass reggraph_text instead.")
+    return Path(path).read_text(encoding="utf-8")
+
+
 @tool(
     title="Load generic model",
     annotations=_NON_IDEMPOTENT_TOOL,
@@ -382,28 +425,101 @@ def load_model(
     nodes, nodes that cannot receive rate changes, and the simulation settings.
     """
     sess = ensure_session(session_id)
-    if sess.model is not None:
-        raise ValueError(
-            "This session already holds a model. Create a new session with create_session() "
-            "to load another model, so that profiles and runs refer to one model revision."
-        )
+    _require_empty_session(sess)
     art_dir = get_artifact_dir(_SERVER_ROOT, sess.session_id)
     bnd = _read_source(bnd_path, bnd_text, suffix=".bnd", art_dir=art_dir, name="bnd")
     cfg = _read_source(cfg_path, cfg_text, suffix=".cfg", art_dir=art_dir, name="cfg")
     if bnd is None or cfg is None:
         raise ValueError("Provide both the .bnd and the .cfg of the model (as paths or as inline text).")
-    if reggraph_path is not None and reggraph_text is not None:
-        raise ValueError("Provide either reggraph_path or reggraph_text, not both.")
-    reggraph = reggraph_text
-    if reggraph_path is not None:
-        if not Path(reggraph_path).is_file():
-            raise ValueError(f"reggraph_path {reggraph_path!r} is not a readable file; pass reggraph_text instead.")
-        reggraph = Path(reggraph_path).read_text(encoding="utf-8")
-    model = _load_model(bnd, cfg, reggraph_text=reggraph)
+    model = _load_model(bnd, cfg, reggraph_text=_reggraph(reggraph_path, reggraph_text))
     sess.set_model(model)
     logger.info("PROFILE model loaded: %d nodes", len(model.nodes))
     report = _model_report(sess.session_id, model)
     return structured_report(_report_text(report), report)
+
+
+@tool(
+    title="Import MaBoSS handoff",
+    annotations=_NON_IDEMPOTENT_TOOL,
+    structured_output=True,
+)
+@_session_locked
+def import_maboss_handoff(
+    manifest_path: Annotated[
+        NonEmptyString | None,
+        Field(
+            description=(
+                "Path to a `maboss-to-profile` manifest from MaBoSS export_maboss_profile_handoff. "
+                "Omit when passing handoff_bundle."
+            )
+        ),
+    ] = None,
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session to load the model into. Omit to use the active default session."
+    ),
+    handoff_bundle: Annotated[
+        HandoffBundle | None,
+        Field(
+            description=(
+                "Object returned by MaBoSS export_handoff_bundle, for hosts where this server cannot "
+                "read MaBoSS's files. Use instead of manifest_path."
+            )
+        ),
+    ] = None,
+    reggraph_path: NonEmptyString | None = Field(
+        default=None, description="Optional regulatory graph file, as in load_model."
+    ),
+    reggraph_text: str | None = Field(default=None, description="Content of the reggraph file."),
+) -> Annotated[CallToolResult, HandoffModelLoadResult]:
+    """Load the generic model from a verified MaBoSS handoff, keeping its provenance.
+
+    Checksums of the manifest's files (and of its NeKo parent, if any) are
+    verified. Patient models exported from this session record this handoff as
+    their parent. Like load_model, a session accepts one model.
+    """
+    sess = ensure_session(session_id)
+    _require_empty_session(sess)
+    path = resolve_handoff_source(manifest_path, handoff_bundle, expected_handoff_type="maboss-to-profile")
+    manifest = load_handoff_manifest(path, expected_handoff_type="maboss-to-profile")
+    assert isinstance(manifest, MaBoSSToProfileHandoffManifest)
+    source_file = handoff_artifact(
+        path, server="MaBoSS", session_id=manifest.source.session_id, role="parent_manifest"
+    )
+    reggraph = _reggraph(reggraph_path, reggraph_text)
+
+    art_dir = get_artifact_dir(_SERVER_ROOT, sess.session_id)
+    destinations = (art_dir / "handoff_model.bnd", art_dir / "handoff_model.cfg")
+    with tempfile.TemporaryDirectory(dir=art_dir, prefix=".maboss-handoff-") as temporary:
+        staged = [Path(temporary) / item.name for item in destinations]
+        for artifact, copy_path in zip((manifest.bnd_file, manifest.cfg_file), staged, strict=True):
+            copy_path.write_bytes(verify_handoff_artifact(artifact).read_bytes())
+        model = _load_model(*staged, reggraph_text=reggraph)
+        if set(model.nodes) != set(manifest.network.nodes):
+            raise ValueError("Loaded nodes do not match the MaBoSS manifest.")
+        if set(model.declared_outputs) != set(manifest.network.output_nodes):
+            raise ValueError("Loaded output nodes do not match the MaBoSS manifest.")
+        if model.readouts != manifest.readouts:
+            raise ValueError("Loaded readout definitions do not match the MaBoSS manifest.")
+        for copy_path, destination in zip(staged, destinations, strict=True):
+            os.replace(copy_path, destination)
+    model.bnd_path, model.cfg_path = map(str, destinations)
+    model.source_manifest_path = str(Path(path).resolve())
+    sess.set_model(model)
+    logger.info("PROFILE model imported from MaBoSS: %d nodes", len(model.nodes))
+
+    report = _model_report(sess.session_id, model)
+    lineage = [f"{entry.server} session {entry.session_id}" for entry in (*manifest.lineage, manifest.source)]
+    payload = HandoffModelLoadResult(
+        **dict(report),
+        source_manifest_file=source_file,
+        source_session_id=manifest.source.session_id,
+        lineage=lineage,
+        biological_context=manifest.biological_context,
+    )
+    context = f"\n- Biological context: {manifest.biological_context}" if manifest.biological_context else ""
+    return structured_report(
+        f"Handoff verified. Provenance: {' -> '.join(lineage)}.{context}\n\n{_report_text(report)}", payload
+    )
 
 
 def _node_detail(model: LoadedModel, info: NodeInfo, inspected: dict) -> NodeDetail:
@@ -956,11 +1072,12 @@ def clean_generated_files(
         description="Session whose artifact files to remove. Omit to use the active default session.",
     ),
 ) -> Annotated[CallToolResult, ProfileArtifactCleanupResult]:
-    """Remove all artifact files for the given session, including cohort results. The loaded model stays in memory."""
+    """Remove all artifact files for the given session, including cohort and screen results. The loaded model stays in memory."""
     sess = ensure_session(session_id)
-    if sess.active_runs():
+    active = sess.active_runs()
+    if active:
         raise ValueError(
-            f"Cohort run {sess.active_runs()[0].run_id} is still writing results in this session. "
+            f"{active[0].label} {active[0].run_id} is still writing results in this session. "
             "Wait for it or cancel it first."
         )
     count = clean_artifacts(_SERVER_ROOT, sess.session_id)

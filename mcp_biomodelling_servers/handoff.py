@@ -2,7 +2,7 @@
 
 The handoff documents defined here are deliberately independent of MCP wire
 protocol versions.  They describe modelling artifacts passed between the NeKo,
-MaBoSS, and PhysiCell servers and retain enough provenance to reject stale or
+MaBoSS, PROFILE, and PhysiCell servers and retain enough provenance to reject stale or
 incompatible files at each boundary.
 """
 
@@ -15,6 +15,8 @@ import os
 import re
 import tempfile
 from datetime import datetime, timedelta
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _distribution_version
 from pathlib import Path
 from typing import Annotated, Literal, TypeAlias
 
@@ -43,8 +45,14 @@ HANDOFF_SCHEMA_VERSION: Literal["1.0"] = "1.0"
 MAX_HANDOFF_MANIFEST_BYTES = 1024 * 1024
 MAX_V2_HANDOFF_MANIFEST_BYTES = 24 * 1024 * 1024
 
-ServerName: TypeAlias = Literal["NeKo", "MaBoSS", "PhysiCell"]
-HandoffType: TypeAlias = Literal["neko-to-maboss", "maboss-to-physicell"]
+ServerName: TypeAlias = Literal["NeKo", "MaBoSS", "PROFILE", "PhysiCell"]
+HandoffType: TypeAlias = Literal[
+    "neko-to-maboss",
+    "maboss-to-physicell",
+    "maboss-to-profile",
+    "profile-to-maboss",
+    "profile-to-physicell",
+]
 ArtifactRole: TypeAlias = Literal[
     "neko_bnet",
     "neko_sif",
@@ -84,6 +92,7 @@ _ROLE_MEDIA_TYPES: dict[ArtifactRole, str] = {
 _MODELLING_PACKAGES: dict[ServerName, str] = {
     "NeKo": "nekomata",
     "MaBoSS": "maboss",
+    "PROFILE": "maboss",
     "PhysiCell": "physicell-settings",
 }
 _BND_NODE_DECLARATION = re.compile(
@@ -333,6 +342,77 @@ class PhysiCellTarget(StructuredOutputModel):
     cell_type: NonEmptyString
 
 
+class ProfileReference(StructuredOutputModel):
+    """One profile table used to personalize a model, identified by its hash."""
+
+    name: NonEmptyString
+    kind: NonEmptyString
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PerturbationReference(StructuredOutputModel):
+    """One node locked by the treatment applied to a patient model."""
+
+    node: NonEmptyString
+    effect: Literal["inhibit", "activate"]
+
+
+class TreatmentReference(StructuredOutputModel):
+    """The treatment applied after personalization."""
+
+    name: NonEmptyString
+    perturbations: list[PerturbationReference] = Field(min_length=1)
+
+
+class AppliedChange(StructuredOutputModel):
+    """One edit that turned the generic model into the patient's model."""
+
+    node: NonEmptyString
+    parameter: NonEmptyString = Field(description="'$u_X', '$d_X' or 'istate' (P(X = 1)).")
+    before: float | None = None
+    after: float
+    method: NonEmptyString
+    note: str | None = None
+
+
+class SkippedValue(StructuredOutputModel):
+    """A profile value the model could not take."""
+
+    node: NonEmptyString
+    method: NonEmptyString
+    reason: NonEmptyString
+
+
+class PersonalizationRecord(StructuredOutputModel):
+    """How a patient-specific model was derived. Profile values themselves are not shipped."""
+
+    patient_id: NonEmptyString
+    patient_id_kind: Literal["cohort_identifier", "pseudonym"] = Field(
+        description="A cohort identifier comes from the profile files; a pseudonym replaces it."
+    )
+    generic_model_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    profiles: list[ProfileReference] = Field(min_length=1)
+    rate_factor: float | None = None
+    reset_inputs_to: float | None = None
+    treatment: TreatmentReference | None = None
+    changes: list[AppliedChange] = Field(default_factory=list)
+    skipped: list[SkippedValue] = Field(default_factory=list)
+
+
+class PatientModelOrigin(StructuredOutputModel):
+    """Kept when a patient model imported from PROFILE is exported again by MaBoSS."""
+
+    personalization: PersonalizationRecord
+    profile_session_id: NonEmptyString
+    manifest_sha256: str = Field(
+        pattern=r"^[0-9a-f]{64}$", description="Digest of the imported profile-to-maboss manifest."
+    )
+    model_changed_since_import: bool = Field(
+        description="True when the exported BND/CFG (rules, rates, states, settings or outputs) "
+        "differ from the imported patient model."
+    )
+
+
 class HandoffManifestBase(StructuredOutputModel):
     """Shared Boolean handoff fields; v2 adds portable source ancestry."""
 
@@ -511,6 +591,45 @@ class MaBoSSHandoffImportResult(StructuredOutputModel):
         return self
 
 
+def _validate_model_pair(manifest) -> None:
+    """The BND/CFG pair belongs to the manifest's producer and session."""
+    server = manifest.source.server
+    expected = "PROFILE" if manifest.handoff_type.startswith("profile-") else "MaBoSS"
+    if server != expected:
+        raise ValueError(f"A {expected} handoff must declare {expected} as its source.")
+    for artifact, role in ((manifest.bnd_file, "maboss_bnd"), (manifest.cfg_file, "maboss_cfg")):
+        if artifact.server != server or artifact.role != role:
+            raise ValueError(f"{role} must be owned by the {server} source.")
+        if artifact.session_id != manifest.source.session_id:
+            raise ValueError(f"{role} session does not match the {server} source.")
+    if manifest.bnd_file.path == manifest.cfg_file.path:
+        raise ValueError("BND and CFG artifacts must be different files.")
+
+
+def _validate_neko_parent(manifest) -> None:
+    """A MaBoSS manifest is either standalone or descends from exactly one NeKo handoff."""
+    if manifest.parent_manifest is None:
+        if manifest.lineage:
+            raise ValueError("Upstream lineage requires a parent_manifest reference.")
+        return
+    if manifest.parent_manifest.server != "NeKo":
+        raise ValueError("The parent manifest must be owned by NeKo.")
+    if manifest.parent_manifest.role != "parent_manifest":
+        raise ValueError("parent_manifest must have role 'parent_manifest'.")
+    if len(manifest.lineage) != 1 or manifest.lineage[0].server != "NeKo":
+        raise ValueError("A NeKo parent requires exactly one NeKo lineage entry.")
+    if manifest.parent_manifest.session_id != manifest.lineage[0].session_id:
+        raise ValueError("The parent manifest session does not match NeKo lineage.")
+
+
+def _validate_readout_names(manifest) -> None:
+    from .boolean_readouts import validate_definitions
+
+    validate_definitions(manifest.readouts, manifest.network.nodes)
+    if not set(manifest.readouts) <= set(manifest.network.nodes):
+        raise ValueError("Readout definitions must name nodes in the exported model")
+
+
 class MaBoSSToPhysiCellHandoffManifest(HandoffManifestBase):
     """Manifest produced from a MaBoSS model for PhysiCell integration."""
 
@@ -523,6 +642,7 @@ class MaBoSSToPhysiCellHandoffManifest(HandoffManifestBase):
     target: PhysiCellTarget
     model_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     readouts: dict[str, dict] | None = Field(default=None, exclude_if=lambda value: value is None)
+    patient_model: PatientModelOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_maboss_source(self) -> MaBoSSToPhysiCellHandoffManifest:
@@ -536,26 +656,7 @@ class MaBoSSToPhysiCellHandoffManifest(HandoffManifestBase):
                 raise ValueError("Readout definitions must name nodes in the exported model")
         elif self.model_revision is not None or self.readouts is not None:
             raise ValueError("MaBoSS model revision and readout metadata require v2.1")
-        if self.source.server != "MaBoSS":
-            raise ValueError(
-                "A MaBoSS handoff must declare MaBoSS as its source."
-            )
-
-        for artifact, role in (
-            (self.bnd_file, "maboss_bnd"),
-            (self.cfg_file, "maboss_cfg"),
-        ):
-            if artifact.server != "MaBoSS" or artifact.role != role:
-                raise ValueError(
-                    f"{role} must be owned by the MaBoSS source."
-                )
-            if artifact.session_id != self.source.session_id:
-                raise ValueError(
-                    f"{role} session does not match the MaBoSS source."
-                )
-
-        if self.bnd_file.path == self.cfg_file.path:
-            raise ValueError("BND and CFG artifacts must be different files.")
+        _validate_model_pair(self)
 
         if self.simulation.result_file is not None:
             result_file = self.simulation.result_file
@@ -568,28 +669,7 @@ class MaBoSSToPhysiCellHandoffManifest(HandoffManifestBase):
                     "The simulation result session does not match the source."
                 )
 
-        if self.parent_manifest is None:
-            if self.lineage:
-                raise ValueError(
-                    "Upstream lineage requires a parent_manifest reference."
-                )
-        else:
-            if self.parent_manifest.server != "NeKo":
-                raise ValueError(
-                    "The parent manifest must be owned by NeKo."
-                )
-            if self.parent_manifest.role != "parent_manifest":
-                raise ValueError(
-                    "parent_manifest must have role 'parent_manifest'."
-                )
-            if len(self.lineage) != 1 or self.lineage[0].server != "NeKo":
-                raise ValueError(
-                    "A NeKo parent requires exactly one NeKo lineage entry."
-                )
-            if self.parent_manifest.session_id != self.lineage[0].session_id:
-                raise ValueError(
-                    "The parent manifest session does not match NeKo lineage."
-                )
+        _validate_neko_parent(self)
         return self
 
 
@@ -622,13 +702,112 @@ class MaBoSSHandoffExportResult(StructuredOutputModel):
         return self
 
 
+class MaBoSSToProfileHandoffManifest(HandoffManifestBase):
+    """A generic MaBoSS model sent to PROFILE for personalization."""
+
+    schema_version: Literal["2.1"] = "2.1"
+    handoff_type: Literal["maboss-to-profile"] = "maboss-to-profile"
+    bnd_file: HandoffArtifact
+    cfg_file: HandoffArtifact
+    parent_manifest: HandoffArtifact | None = None
+    model_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    readouts: dict[str, dict]
+
+    @model_validator(mode="after")
+    def validate_maboss_source(self) -> MaBoSSToProfileHandoffManifest:
+        _validate_readout_names(self)
+        _validate_model_pair(self)
+        _validate_neko_parent(self)
+        return self
+
+
+class _PatientModelHandoffManifest(HandoffManifestBase):
+    """One patient-specific (and possibly treated) model produced by PROFILE."""
+
+    schema_version: Literal["2.1"] = "2.1"
+    bnd_file: HandoffArtifact
+    cfg_file: HandoffArtifact
+    parent_manifest: HandoffArtifact | None = Field(
+        default=None, description="The maboss-to-profile manifest of the generic model, when it had one."
+    )
+    model_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    readouts: dict[str, dict]
+    personalization: PersonalizationRecord
+
+    @model_validator(mode="after")
+    def validate_profile_source(self):
+        _validate_readout_names(self)
+        _validate_model_pair(self)
+        if self.parent_manifest is None:
+            if self.lineage:
+                raise ValueError("Upstream lineage requires a parent_manifest reference.")
+            return self
+        if self.parent_manifest.server != "MaBoSS" or self.parent_manifest.role != "parent_manifest":
+            raise ValueError("The parent of a patient model must be a MaBoSS parent manifest.")
+        if not self.lineage or (self.lineage[-1].server, self.lineage[-1].session_id) != (
+            "MaBoSS", self.parent_manifest.session_id
+        ):
+            raise ValueError("The last lineage entry must be the MaBoSS session of the parent manifest.")
+        return self
+
+
+class ProfileToMaBoSSHandoffManifest(_PatientModelHandoffManifest):
+    """A patient model sent back to MaBoSS for inspection or editing."""
+
+    handoff_type: Literal["profile-to-maboss"] = "profile-to-maboss"
+
+
+class ProfileToPhysiCellHandoffManifest(_PatientModelHandoffManifest):
+    """A patient model for PhysiCell integration."""
+
+    handoff_type: Literal["profile-to-physicell"] = "profile-to-physicell"
+    simulation: MaBoSSSimulationHandoff
+    target: PhysiCellTarget
+
+
+PhysiCellSourceManifest: TypeAlias = Annotated[
+    MaBoSSToPhysiCellHandoffManifest | ProfileToPhysiCellHandoffManifest,
+    Field(discriminator="handoff_type"),
+]
+
+
+class MaBoSSProfileHandoffExportResult(StructuredOutputModel):
+    """Structured result returned by MaBoSS ``export_maboss_profile_handoff``."""
+
+    server: Literal["MaBoSS"]
+    session_id: NonEmptyString
+    manifest_file: HandoffArtifact
+    manifest: MaBoSSToProfileHandoffManifest
+
+    @model_validator(mode="after")
+    def validate_export_result(self) -> MaBoSSProfileHandoffExportResult:
+        if self.manifest_file.server != "MaBoSS" or self.manifest_file.role != "parent_manifest":
+            raise ValueError("The handoff manifest file must be a MaBoSS parent manifest.")
+        if not self.session_id == self.manifest_file.session_id == self.manifest.source.session_id:
+            raise ValueError("The handoff manifest session does not match the result.")
+        return self
+
+
+class MaBoSSPatientModelImportResult(StructuredOutputModel):
+    """Structured result returned by MaBoSS ``import_profile_handoff``."""
+
+    server: Literal["MaBoSS"]
+    session_id: NonEmptyString
+    source_manifest_file: HandoffArtifact
+    source_manifest: ProfileToMaBoSSHandoffManifest
+    bnd_file: HandoffArtifact
+    cfg_file: HandoffArtifact
+    nodes: list[NonEmptyString] = Field(min_length=1)
+    output_nodes: list[NonEmptyString] = Field(default_factory=list)
+
+
 class PhysiCellHandoffImportResult(StructuredOutputModel):
     """Structured result returned by PhysiCell ``import_maboss_handoff``."""
 
     server: Literal["PhysiCell"]
     session_id: NonEmptyString
     source_manifest_file: HandoffArtifact
-    source_manifest: MaBoSSToPhysiCellHandoffManifest
+    source_manifest: PhysiCellSourceManifest
     manifest_snapshot_file: HandoffArtifact
     bnd_file: HandoffArtifact
     cfg_file: HandoffArtifact
@@ -681,16 +860,17 @@ class PhysiCellHandoffImportResult(StructuredOutputModel):
     def validate_import_result(self) -> PhysiCellHandoffImportResult:
         """Align source provenance, local copies, and the applied cell target."""
         source_session = self.source_manifest.source.session_id
+        producer = self.source_manifest.source.server
         if (
-            self.source_manifest_file.server != "MaBoSS"
+            self.source_manifest_file.server != producer
             or self.source_manifest_file.role != "parent_manifest"
         ):
             raise ValueError(
-                "The source manifest file must be a MaBoSS parent manifest."
+                f"The source manifest file must be a {producer} parent manifest."
             )
         if self.source_manifest_file.session_id != source_session:
             raise ValueError(
-                "The source manifest file session does not match MaBoSS "
+                f"The source manifest file session does not match {producer} "
                 "provenance."
             )
 
@@ -726,7 +906,11 @@ class PhysiCellHandoffImportResult(StructuredOutputModel):
                 role="maboss_result",
             )
 
-        source_parent = self.source_manifest.parent_manifest
+        # A patient model's parent is PROFILE's input manifest, which PhysiCell does not
+        # copy: its NeKo and MaBoSS ancestry stays embedded in the source manifest.
+        source_parent = (
+            self.source_manifest.parent_manifest if producer == "MaBoSS" else None
+        )
         lineage_values = (
             self.neko_manifest,
             self.neko_manifest_file,
@@ -735,7 +919,7 @@ class PhysiCellHandoffImportResult(StructuredOutputModel):
         if source_parent is None:
             if any(value is not None for value in lineage_values):
                 raise ValueError(
-                    "Standalone MaBoSS imports cannot include NeKo copies."
+                    "Imports without a NeKo parent cannot include NeKo copies."
                 )
         else:
             if any(value is None for value in lineage_values):
@@ -781,11 +965,15 @@ class PhysiCellHandoffImportResult(StructuredOutputModel):
 
 
 ModelHandoffManifest: TypeAlias = Annotated[
-    NeKoToMaBoSSHandoffManifest | MaBoSSToPhysiCellHandoffManifest,
+    NeKoToMaBoSSHandoffManifest
+    | MaBoSSToPhysiCellHandoffManifest
+    | MaBoSSToProfileHandoffManifest
+    | ProfileToMaBoSSHandoffManifest
+    | ProfileToPhysiCellHandoffManifest,
     Field(discriminator="handoff_type"),
 ]
 _HANDOFF_ADAPTER: TypeAdapter[ModelHandoffManifest] = TypeAdapter(
-    ModelHandoffManifest
+    ModelHandoffManifest  # type: ignore[arg-type]  # mypy cannot type an Annotated union
 )
 
 
@@ -1015,8 +1203,9 @@ def manifest_artifacts(
     artifacts = [manifest.bnd_file, manifest.cfg_file]
     if manifest.parent_manifest is not None:
         artifacts.append(manifest.parent_manifest)
-    if manifest.simulation.result_file is not None:
-        artifacts.append(manifest.simulation.result_file)
+    simulation = getattr(manifest, "simulation", None)
+    if simulation is not None and simulation.result_file is not None:
+        artifacts.append(simulation.result_file)
     return tuple(artifacts)
 
 
@@ -1032,7 +1221,7 @@ def verify_handoff_manifest(
         id(artifact): verify_handoff_artifact(artifact)
         for artifact in manifest_artifacts(manifest)
     }
-    if isinstance(manifest, MaBoSSToPhysiCellHandoffManifest) and manifest.readouts:
+    if not isinstance(manifest, NeKoToMaBoSSHandoffManifest) and manifest.readouts:
         from .boolean_readouts import verify_bnd_readouts
         verify_bnd_readouts(verified[id(manifest.bnd_file)], manifest.readouts, manifest.network.nodes)
     if isinstance(manifest, NeKoToMaBoSSHandoffManifest) and manifest.curation_file:
@@ -1040,8 +1229,10 @@ def verify_handoff_manifest(
         evidence = verify_neko_provenance(manifest.curation_file, manifest.bnet_file)
         if evidence.mcp.state_id != manifest.history_state_id:
             raise ValueError("Curation state differs from the handoff state.")
+    if isinstance(manifest, _PatientModelHandoffManifest) and manifest.parent_manifest is not None:
+        _verify_generic_parent(manifest, verified[id(manifest.parent_manifest)])
     if (manifest.schema_version != "1.0"
-            and isinstance(manifest, MaBoSSToPhysiCellHandoffManifest)
+            and isinstance(manifest, (MaBoSSToPhysiCellHandoffManifest, MaBoSSToProfileHandoffManifest))
             and manifest.parent_manifest is not None):
         parent = load_handoff_manifest(
             verified[id(manifest.parent_manifest)], expected_handoff_type="neko-to-maboss",
@@ -1053,6 +1244,54 @@ def verify_handoff_manifest(
         if inherited != (parent.source_ancestry or []):
             raise ValueError("MaBoSS source ancestry does not match its NeKo stage parent.")
     return manifest
+
+
+def _verify_generic_parent(manifest: _PatientModelHandoffManifest, parent_path: Path) -> None:
+    """A patient model keeps the lineage and nodes of the generic model it came from."""
+    parent = load_handoff_manifest(parent_path, expected_handoff_type="maboss-to-profile")
+    if manifest.lineage != [*parent.lineage, parent.source]:
+        raise ValueError("Source stage-parent identity mismatch.")
+    if manifest.source_ancestry != parent.source_ancestry:
+        raise ValueError("Patient model source ancestry does not match its generic model.")
+    if set(manifest.network.nodes) != set(parent.network.nodes):
+        raise ValueError("Patient model nodes differ from its generic model's.")
+
+
+def maboss_package_version() -> str:
+    """Return the installed pyMaBoSS distribution version for provenance."""
+    try:
+        return _distribution_version("maboss")
+    except PackageNotFoundError as exc:
+        raise RuntimeError(
+            "Cannot export a handoff because the installed `maboss` package "
+            "version is unavailable."
+        ) from exc
+
+
+def handoff_parameters(parameters) -> dict[str, JsonScalar]:
+    """Return exact portable scalar parameters for a handoff manifest."""
+    normalized: dict[str, JsonScalar] = {}
+    for raw_name, raw_value in parameters.items():
+        name = str(raw_name).strip()
+        if not name:
+            raise ValueError("MaBoSS contains an empty parameter name that cannot be exported.")
+        if name in normalized:
+            raise ValueError(f"MaBoSS parameter names collapse to duplicate key {name!r}.")
+        value = raw_value
+        if hasattr(value, "item"):
+            try:
+                value = value.item()
+            except (TypeError, ValueError):
+                pass
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"MaBoSS parameter {name!r} must be finite for handoff.")
+        if value is not None and not isinstance(value, (bool, int, float, str)):
+            raise ValueError(
+                f"MaBoSS parameter {name!r} has unsupported non-scalar type "
+                f"{type(value).__name__!r}."
+            )
+        normalized[name] = value
+    return normalized
 
 
 def load_handoff_manifest(

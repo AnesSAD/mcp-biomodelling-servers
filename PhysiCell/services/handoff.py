@@ -1,4 +1,8 @@
-"""Transactional MaBoSS-to-PhysiCell handoff import orchestration."""
+"""Transactional MaBoSS-to-PhysiCell handoff import orchestration.
+
+Two producers send PhysiBoSS models: MaBoSS (``maboss-to-physicell``) and PROFILE
+(``profile-to-physicell``, one patient's personalized model).
+"""
 
 import tempfile
 from collections.abc import Callable, Mapping
@@ -13,6 +17,7 @@ from mcp_biomodelling_servers.handoff import (
     MaBoSSToPhysiCellHandoffManifest,
     NeKoToMaBoSSHandoffManifest,
     PhysiCellHandoffImportResult,
+    ProfileToPhysiCellHandoffManifest,
     bnd_node_names,
     handoff_artifact,
     load_handoff_manifest,
@@ -43,18 +48,25 @@ def import_maboss_handoff_transaction(
     """Verify, publish, and attach one complete MaBoSS handoff atomically."""
     loaded_manifest = load_handoff_manifest(
         manifest_path,
-        expected_handoff_type="maboss-to-physicell",
         verify_artifacts=True,
     )
-    if not isinstance(loaded_manifest, MaBoSSToPhysiCellHandoffManifest):
+    if not isinstance(
+        loaded_manifest, (MaBoSSToPhysiCellHandoffManifest, ProfileToPhysiCellHandoffManifest)
+    ):
         raise ValueError(
-            "The supplied handoff is not a MaBoSS-to-PhysiCell manifest."
+            "The supplied handoff is not a MaBoSS-to-PhysiCell or PROFILE-to-PhysiCell manifest."
         )
+    producer = loaded_manifest.source.server
+    patient = (
+        loaded_manifest.personalization
+        if isinstance(loaded_manifest, ProfileToPhysiCellHandoffManifest)
+        else None
+    )
 
     source_manifest_path = Path(manifest_path).resolve()
     source_manifest_file = handoff_artifact(
         source_manifest_path,
-        server="MaBoSS",
+        server=producer,
         session_id=loaded_manifest.source.session_id,
         role="parent_manifest",
     )
@@ -65,7 +77,7 @@ def import_maboss_handoff_transaction(
         )
 
     neko_manifest = None
-    if loaded_manifest.parent_manifest is not None:
+    if producer == "MaBoSS" and loaded_manifest.parent_manifest is not None:
         loaded_parent = load_handoff_manifest(
             verify_handoff_artifact(loaded_manifest.parent_manifest),
             expected_handoff_type="neko-to-maboss",
@@ -211,7 +223,7 @@ def import_maboss_handoff_transaction(
 
             reloaded_manifest = load_handoff_manifest(
                 source_manifest_path,
-                expected_handoff_type="maboss-to-physicell",
+                expected_handoff_type=loaded_manifest.handoff_type,
                 verify_artifacts=True,
             )
             if reloaded_manifest != loaded_manifest:
@@ -334,14 +346,12 @@ def import_maboss_handoff_transaction(
             else ""
         ),
         simulation_parameters=dict(loaded_manifest.simulation.parameters),
-        neko_session_id=(
-            neko_manifest.source.session_id
-            if neko_manifest is not None
-            else ""
+        neko_session_id=next(
+            (entry.session_id for entry in loaded_manifest.lineage if entry.server == "NeKo"), ""
         ),
         neko_manifest_path=(
             loaded_manifest.parent_manifest.path
-            if loaded_manifest.parent_manifest is not None
+            if neko_manifest is not None
             else ""
         ),
         local_neko_manifest_path=(
@@ -371,12 +381,19 @@ def import_maboss_handoff_transaction(
         else "attached a new intracellular model"
     )
     lineage_text = (
-        f"NeKo session {neko_manifest.source.session_id}"
-        if neko_manifest is not None
-        else "standalone MaBoSS model"
+        " -> ".join(f"{entry.server} session {entry.session_id}" for entry in loaded_manifest.lineage)
+        or f"standalone {producer} model"
     )
+    patient_text = ""
+    if patient is not None:
+        treatment = patient.treatment.name if patient.treatment else "none"
+        patient_text = (
+            f"  Patient: {patient.patient_id} ({patient.patient_id_kind.replace('_', ' ')}); "
+            f"treatment: {treatment}\n"
+        )
     text = (
-        "MaBoSS handoff imported into PhysiCell successfully.\n"
+        f"{producer} handoff imported into PhysiCell successfully.\n"
+        f"{patient_text}"
         f"  Session: {session.session_id}\n"
         f"  Target cell type: {target_cell_type}\n"
         f"  Action: {replacement_text}\n"

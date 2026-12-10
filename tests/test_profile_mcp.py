@@ -55,7 +55,8 @@ def test_server_exposes_the_prompt_and_manual_resource():
 
     prompts, resources, manual = asyncio.run(run())
     assert [p.name for p in prompts.prompts] == ["profile_workflow_prompt"]
-    assert [str(r.uri) for r in resources.resources] == ["docs://profile/agent_manual"]
+    assert sorted(str(r.uri) for r in resources.resources) == [
+        "docs://profile/agent_manual", "docs://profile/personalization_methods"]
     assert "PROFILE Agent Operations Manual" in manual.contents[0].text
 
 
@@ -200,3 +201,31 @@ def test_default_session_is_used_when_the_id_is_omitted(files):
     assert not call("load_model", files).is_error
     assert call("list_sessions").structured_content["sessions"][0] == {
         **call("list_sessions").structured_content["sessions"][0], "session_id": sid, "has_model": True, "is_default": True}
+
+
+def test_the_methods_resource_and_session_views(files):
+    sid = session("views")
+
+    def read(uri):
+        async def run():
+            async with Client(mcp) as client:
+                return (await client.read_resource(uri)).contents[0].text
+
+        return asyncio.run(run())
+
+    methods = read("docs://profile/personalization_methods")
+    assert "rates_advanced" in methods and "Cohort runs" not in methods
+    assert "No model loaded" in read(f"profile://session/{sid}/model")
+    assert not call("load_model", {"session_id": sid, **files}).is_error
+    assert "6 (1 input, 1 constant, 4 regulated)" in read(f"profile://session/{sid}/model")
+    assert "No profiles loaded" in read(f"profile://session/{sid}/profiles")
+    assert not call("load_profile", {"session_id": sid, "name": "m", "kind": "mutants", "csv_text": ",X\nP1,1\n"}).is_error
+    assert "**m** (mutants): 1 patients" in read(f"profile://session/{sid}/profiles")
+    assert "No cohort run or screen yet" in read(f"profile://session/{sid}/runs")
+
+    async def read_unknown():
+        async with Client(mcp) as client:
+            with pytest.raises(Exception, match="Unknown PROFILE session"):
+                await client.read_resource("profile://session/nope/model")
+
+    asyncio.run(read_unknown())

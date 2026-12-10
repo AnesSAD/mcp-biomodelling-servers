@@ -1,54 +1,51 @@
 """Portable MaBoSS handoff metadata helpers."""
 
-import math
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as package_version
+from dataclasses import dataclass, field
+
+from mcp_biomodelling_servers.handoff import (
+    HandoffArtifact,
+    NeKoToMaBoSSHandoffManifest,
+    handoff_artifact,
+    handoff_parameters,
+    load_handoff_manifest,
+    maboss_package_version,
+)
+
+__all__ = ["NeKoAncestry", "handoff_parameters", "maboss_package_version", "neko_ancestry"]
 
 
-def maboss_package_version() -> str:
-    """Return the installed pyMaBoSS distribution version for provenance."""
-    try:
-        return package_version("maboss")
-    except PackageNotFoundError as exc:
-        raise RuntimeError(
-            "Cannot export a handoff because the installed `maboss` package "
-            "version is unavailable."
-        ) from exc
+@dataclass
+class NeKoAncestry:
+    """What a MaBoSS export inherits from the NeKo handoff the session imported."""
+
+    parent_manifest: NeKoToMaBoSSHandoffManifest | None = None
+    parent_manifest_file: HandoffArtifact | None = None
+    lineage: list = field(default_factory=list)
+    biological_context: str | None = None
+    renamed_nodes: list[str] = field(default_factory=list)
+    node_renames: dict[str, str] = field(default_factory=dict)
+    duplicate_rules_removed: list[str] = field(default_factory=list)
+
+    @property
+    def source_ancestry(self) -> list:
+        return (self.parent_manifest.source_ancestry or []) if self.parent_manifest else []
 
 
-def handoff_parameters(
-    parameters,
-) -> dict[str, bool | int | float | str | None]:
-    """Return exact portable scalar parameters for a handoff manifest."""
-    normalized = {}
-    for raw_name, raw_value in parameters.items():
-        name = str(raw_name).strip()
-        if not name:
-            raise ValueError(
-                "MaBoSS contains an empty parameter name that cannot be exported."
-            )
-        if name in normalized:
-            raise ValueError(
-                f"MaBoSS parameter names collapse to duplicate key {name!r}."
-            )
-
-        value = raw_value
-        if hasattr(value, "item"):
-            try:
-                value = value.item()
-            except (TypeError, ValueError):
-                pass
-        if value is None or isinstance(value, (bool, int, str)):
-            normalized[name] = value
-        elif isinstance(value, float):
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"MaBoSS parameter {name!r} must be finite for handoff."
-                )
-            normalized[name] = value
-        else:
-            raise ValueError(
-                f"MaBoSS parameter {name!r} has unsupported non-scalar type "
-                f"{type(value).__name__!r}."
-            )
-    return normalized
+def neko_ancestry(manifest_path: str | None) -> NeKoAncestry:
+    """Verify the session's upstream NeKo manifest and return what it hands down."""
+    if manifest_path is None:
+        return NeKoAncestry()
+    parent = load_handoff_manifest(manifest_path, expected_handoff_type="neko-to-maboss", verify_artifacts=True)
+    if not isinstance(parent, NeKoToMaBoSSHandoffManifest):
+        raise ValueError("The session's upstream handoff is not a NeKo manifest.")
+    return NeKoAncestry(
+        parent_manifest=parent,
+        parent_manifest_file=handoff_artifact(
+            manifest_path, server="NeKo", session_id=parent.source.session_id, role="parent_manifest"
+        ),
+        lineage=[parent.source],
+        biological_context=parent.biological_context,
+        renamed_nodes=list(parent.network.renamed_nodes),
+        node_renames=dict(parent.network.node_renames),
+        duplicate_rules_removed=list(parent.network.duplicate_rules_removed),
+    )

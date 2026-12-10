@@ -57,6 +57,8 @@ class MaBoSSSession:
     source_import: SourceImport | None = None
     pending_source_import: SourceImport | None = None
     import_history: list[SourceImport] = field(default_factory=list)
+    # (profile-to-maboss manifest, its SHA-256) when the model is a PROFILE patient model.
+    patient_import: tuple | None = None
 
     def touch(self) -> None:
         with self._operation_lock:
@@ -79,6 +81,7 @@ class MaBoSSSession:
             self.result_revision = None
             self.source_import = None
             self.pending_source_import = None
+            self.patient_import = None
             self.sim = sim_obj
             self.result = None  # reset result when simulation is rebuilt
             self.bnd_path = bnd_path
@@ -99,6 +102,7 @@ class MaBoSSSession:
             self.result_revision = None
             self.source_import = None
             self.pending_source_import = None
+            self.patient_import = None
             self.sim = None
             self.result = None
             self.bnd_path = None

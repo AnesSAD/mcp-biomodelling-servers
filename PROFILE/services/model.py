@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mcp_biomodelling_servers.boolean_model import model_revision
+from mcp_biomodelling_servers.boolean_model import model_revision, read_readouts
 
 from ..external import pymaboss as maboss
 from .regulation import (
@@ -39,6 +39,10 @@ class LoadedModel:
     nodes: dict[str, NodeInfo]
     graph: RegulatoryGraph
     settings: dict[str, float] = field(default_factory=dict)
+    # Summary readouts declared in the BND (added with MaBoSS), carried into exports.
+    readouts: dict[str, dict] = field(default_factory=dict)
+    # The maboss-to-profile manifest the model came from, when it did.
+    source_manifest_path: str | None = None
 
     def names(self, *, kind: str | None = None) -> list[str]:
         return [n for n, info in self.nodes.items() if kind is None or info.kind == kind]
@@ -122,11 +126,13 @@ def load_model(
     if not simulation or len(simulation.network) == 0:
         raise RuntimeError("The BND file defines no nodes. Check the model files.")
     nodes, graph = describe(simulation, reggraph_text=reggraph_text)
+    readouts = read_readouts(bnd_path, simulation)
     return LoadedModel(
         simulation=simulation,
         bnd_path=str(bnd_path),
         cfg_path=str(cfg_path),
-        revision=model_revision(simulation),
+        revision=model_revision(simulation, readouts),
+        readouts=readouts,
         nodes=nodes,
         graph=graph,
         settings={k: float(simulation.param[k]) for k in SETTINGS if k in simulation.param},

@@ -19,17 +19,12 @@ Files of a run (flat, inside the session's artifact directory):
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
-import threading
 import time
 import uuid
-from collections import deque
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from importlib import metadata
 from pathlib import Path
 
 from mcp_biomodelling_servers.artifact_manager import safe_artifact_path
@@ -38,6 +33,7 @@ from mcp_biomodelling_servers.timestamps import utc_now
 from .model import LoadedModel
 from .personalize import Personalization, apply_changes, personalize
 from .profiles import Profile, patient_intersection
+from .runs import BackgroundRun, read_records
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +167,49 @@ def plan_cohort(
     """Validate a run request and return the plan with its cost. Starts nothing."""
     if not profiles:
         raise ValueError("A cohort run needs at least one profile (see load_profile).")
+    check_outputs(model, outputs)
+    pool = check_workers(workers)
+    selected, excluded = select_patients(profiles, patients, first_n)
+    if RESERVED_ID in selected:
+        raise ValueError(
+            f"{RESERVED_ID!r} is reserved for the reference simulation in result tables. Rename that patient "
+            "in the profile(s), or leave it out with patients=[...]."
+        )
+    kept = list(dict.fromkeys(keep_trajectories or []))
+    if len(kept) > MAX_KEPT_TRAJECTORIES:
+        raise ValueError(f"Trajectories can be kept for at most {MAX_KEPT_TRAJECTORIES} patients.")
+    outside = [p for p in kept if p not in set(selected)]
+    if outside:
+        raise ValueError(f"keep_trajectories names patient(s) not in this run: {', '.join(outside)}.")
+
+    settings = resolve_settings(model, sample_count=sample_count, max_time=max_time, time_tick=time_tick, seed=seed)
+    # Fails early on bad rate_factor / reset_inputs_to, and tells what the first patient gets.
+    probe = personalize(model, selected[0], profiles, rate_factor=rate_factor, reset_inputs_to=reset_inputs_to)
+
+    excluded_ids = excluded
+    coverage_by_patient = zero_coverage(profiles, selected)
+    plan = CohortPlan(
+        profiles=tuple(profiles),
+        outputs=tuple(outputs),
+        rate_factor=rate_factor,
+        reset_inputs_to=reset_inputs_to,
+        settings=settings,
+        patients=tuple(selected),
+        keep_trajectories=tuple(kept),
+        workers=pool,
+        keep_states=keep_states,
+    )
+    report = PlanReport(
+        cost=estimate_cost(len(selected) + 1, settings, len(model.nodes)),
+        excluded_patients=excluded_ids,
+        patients_without_values=coverage_by_patient,
+        warnings=plan_warnings(model, plan.outputs, probe, excluded_ids, coverage_by_patient, same_as="WT"),
+    )
+    return plan, report
+
+
+def check_outputs(model: LoadedModel, outputs: list[str]) -> None:
+    """1 to ``MAX_OUTPUTS`` distinct nodes of the model (the engine tracks every combination of them)."""
     if not 1 <= len(outputs) <= MAX_OUTPUTS:
         raise ValueError(
             f"Choose between 1 and {MAX_OUTPUTS} output nodes (got {len(outputs)}); the engine "
@@ -182,15 +221,27 @@ def plan_cohort(
     unknown = [name for name in outputs if name not in model.nodes]
     if unknown:
         raise ValueError(f"Unknown output node(s): {', '.join(unknown)}. Page through nodes with inspect_model().")
-    if patients is not None and first_n is not None:
-        raise ValueError("Give either patients or first_n, not both.")
-    if first_n is not None and first_n < 1:
-        raise ValueError("first_n must be at least 1.")
+
+
+def check_workers(workers: int | None) -> int:
     cpus = os.cpu_count() or 1
     pool = default_workers() if workers is None else workers
     if not 1 <= pool <= cpus:
         raise ValueError(f"workers must be between 1 and the number of CPUs ({cpus}).")
+    return pool
 
+
+def select_patients(
+    profiles: list[Profile], patients: list[str] | None, first_n: int | None
+) -> tuple[list[str], list[str]]:
+    """The patients present in every profile (the first profile's order), narrowed by ``patients`` or ``first_n``.
+
+    Returns them with the sorted IDs left out because some selected profile lacks them.
+    """
+    if patients is not None and first_n is not None:
+        raise ValueError("Give either patients or first_n, not both.")
+    if first_n is not None and first_n < 1:
+        raise ValueError("first_n must be at least 1.")
     common, excluded = patient_intersection(profiles)
     if not common:
         raise ValueError(
@@ -210,45 +261,10 @@ def plan_cohort(
         selected = common[:first_n]
     else:
         selected = common
-    if RESERVED_ID in selected:
-        raise ValueError(
-            f"{RESERVED_ID!r} is reserved for the reference simulation in result tables. Rename that patient "
-            "in the profile(s), or leave it out with patients=[...]."
-        )
-    kept = list(dict.fromkeys(keep_trajectories or []))
-    if len(kept) > MAX_KEPT_TRAJECTORIES:
-        raise ValueError(f"Trajectories can be kept for at most {MAX_KEPT_TRAJECTORIES} patients.")
-    outside = [p for p in kept if p not in set(selected)]
-    if outside:
-        raise ValueError(f"keep_trajectories names patient(s) not in this run: {', '.join(outside)}.")
-
-    settings = resolve_settings(model, sample_count=sample_count, max_time=max_time, time_tick=time_tick, seed=seed)
-    # Fails early on bad rate_factor / reset_inputs_to, and tells what the first patient gets.
-    probe = personalize(model, selected[0], profiles, rate_factor=rate_factor, reset_inputs_to=reset_inputs_to)
-
-    excluded_ids = sorted({p for patients_ in excluded.values() for p in patients_})
-    coverage_by_patient = _zero_coverage(profiles, selected)
-    plan = CohortPlan(
-        profiles=tuple(profiles),
-        outputs=tuple(outputs),
-        rate_factor=rate_factor,
-        reset_inputs_to=reset_inputs_to,
-        settings=settings,
-        patients=tuple(selected),
-        keep_trajectories=tuple(kept),
-        workers=pool,
-        keep_states=keep_states,
-    )
-    report = PlanReport(
-        cost=estimate_cost(len(selected) + 1, settings, len(model.nodes)),
-        excluded_patients=excluded_ids,
-        patients_without_values=coverage_by_patient,
-        warnings=_plan_warnings(model, plan, probe, excluded_ids, coverage_by_patient),
-    )
-    return plan, report
+    return selected, sorted({p for patients_ in excluded.values() for p in patients_})
 
 
-def _zero_coverage(profiles: list[Profile], selected: list[str]) -> list[str]:
+def zero_coverage(profiles: list[Profile], selected: list[str]) -> list[str]:
     """Patients none of whose profiles holds a value that changes the model."""
     chosen = set(selected)
     zero: set[str] | None = None
@@ -258,9 +274,11 @@ def _zero_coverage(profiles: list[Profile], selected: list[str]) -> list[str]:
     return [p for p in selected if p in (zero or set())]
 
 
-def _plan_warnings(
-    model: LoadedModel, plan: CohortPlan, probe: Personalization, excluded: list[str], zero: list[str]
+def plan_warnings(
+    model: LoadedModel, outputs: tuple[str, ...], probe: Personalization, excluded: list[str], zero: list[str],
+    *, same_as: str,
 ) -> list[str]:
+    """Warnings shared by cohort runs and screens; ``same_as`` names what a patient without values equals."""
     warnings = []
     if excluded:
         warnings.append(
@@ -270,9 +288,9 @@ def _plan_warnings(
     if zero:
         warnings.append(
             f"{len(zero)} patient(s) have no value that changes the model and will give the same "
-            "result as WT (up to simulation noise)."
+            f"result as {same_as} (up to simulation noise)."
         )
-    not_outputs = [o for o in plan.outputs if model.nodes[o].kind != "regulated"]
+    not_outputs = [o for o in outputs if model.nodes[o].kind != "regulated"]
     if not_outputs:
         warnings.append(
             f"Output node(s) {', '.join(not_outputs)} are input or constant nodes: their value is set "
@@ -296,16 +314,24 @@ def _engine_run(simulation):
     return simulation.run()
 
 
-def _configure(simulation, plan: CohortPlan) -> None:
-    outputs = set(plan.outputs)
+def _configure(simulation, outputs: tuple[str, ...], settings: CohortSettings) -> None:
+    chosen = set(outputs)
     for name in simulation.network.names:
-        simulation.network[name].is_internal = name not in outputs
-    settings = plan.settings
+        simulation.network[name].is_internal = name not in chosen
     simulation.param["sample_count"] = settings.sample_count
     simulation.param["max_time"] = settings.max_time
     simulation.param["time_tick"] = settings.time_tick
     simulation.param["seed_pseudorandom"] = settings.seed
     simulation.param["thread_count"] = settings.thread_count
+
+
+class SimulationFailure(Exception):
+    """A simulation that did not produce results; the message and the engine's diagnostic are recorded."""
+
+    def __init__(self, error: str, diagnostic: str = "") -> None:
+        super().__init__(error)
+        self.error = error
+        self.diagnostic = diagnostic
 
 
 def _failure(index: int | None, patient_id: str | None, error: str, diagnostic: str = "", seconds: float = 0.0) -> dict:
@@ -320,6 +346,56 @@ def _failure(index: int | None, patient_id: str | None, error: str, diagnostic: 
         "seconds": round(seconds, 3),
         "finished_at": utc_now().isoformat(),
     }
+
+
+def execute_simulation(
+    simulation,
+    outputs: tuple[str, ...],
+    settings: CohortSettings,
+    *,
+    trajectory_path: Path | None = None,
+    keep_states: bool = False,
+) -> dict:
+    """Configure ``simulation`` (outputs and settings), run it and read its last time point.
+
+    Returns the marginal probability of each output being ON (``outputs``), the entropy ``th``
+    and the last time point (``final_time``), plus the state probabilities (``states``) when
+    asked. Raises :class:`SimulationFailure`; the engine's result directory is always removed.
+    """
+    try:
+        _configure(simulation, outputs, settings)
+        result = _engine_run(simulation)
+    except Exception as exc:  # noqa: BLE001 - recorded, not raised
+        raise SimulationFailure(f"{type(exc).__name__}: {exc}") from exc
+    directory = getattr(result, "_path", None)
+    try:
+        if getattr(result, "_err", 0):
+            detail = getattr(result, "error_detail", "") or ""
+            stderr = Path(directory, "engine_stderr.txt") if directory else None
+            if stderr and stderr.is_file():
+                detail = stderr.read_text(encoding="utf-8", errors="replace")
+            raise SimulationFailure("The MaBoSS engine failed.", detail)
+        last = result.get_last_nodes_probtraj()
+        row = last.iloc[0]
+        # A node that is never ON has no column in the engine's table: its probability is 0.
+        found = {name: float(row[name]) if name in row.index else 0.0 for name in outputs}
+        entropy = result.get_entropy_trajectory()["TH"]  # as in the original export
+        if trajectory_path is not None:
+            trajectory = result.get_nodes_probtraj()
+            trajectory = trajectory.reindex(columns=list(outputs), fill_value=0.0)
+            trajectory.to_csv(trajectory_path, index_label="time")
+        record = {"outputs": found, "th": float(entropy.iloc[-1]), "final_time": float(last.index[0])}
+        if keep_states:
+            # Engine labels such as "Out -- Z" (both ON) and "<nil>" (all outputs OFF).
+            record["states"] = {str(k): float(v) for k, v in result.get_last_states_probtraj().iloc[0].items()}
+        return record
+    except SimulationFailure:
+        raise
+    except Exception as exc:  # noqa: BLE001 - recorded, not raised
+        raise SimulationFailure(f"Could not read the engine results: {exc}") from exc
+    finally:
+        if directory:
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def simulate_one(
@@ -343,65 +419,30 @@ def simulate_one(
             reset_inputs_to=plan.reset_inputs_to,
         )
         simulation = apply_changes(model, change.changes)
-        _configure(simulation, plan)
-        result = _engine_run(simulation)
+        found = execute_simulation(
+            simulation, plan.outputs, plan.settings, trajectory_path=trajectory_path, keep_states=plan.keep_states
+        )
+    except SimulationFailure as failure:
+        return _failure(index, patient_id, failure.error, failure.diagnostic, time.monotonic() - started)
     except Exception as exc:  # noqa: BLE001 - recorded, not raised
         logger.warning("Cohort simulation failed for %s: %s", patient_id or "WT", exc)
         return _failure(index, patient_id, f"{type(exc).__name__}: {exc}", seconds=time.monotonic() - started)
-    directory = getattr(result, "_path", None)
-    try:
-        if getattr(result, "_err", 0):
-            detail = getattr(result, "error_detail", "") or ""
-            stderr = Path(directory, "engine_stderr.txt") if directory else None
-            if stderr and stderr.is_file():
-                detail = stderr.read_text(encoding="utf-8", errors="replace")
-            return _failure(index, patient_id, "The MaBoSS engine failed.", detail, time.monotonic() - started)
-        last = result.get_last_nodes_probtraj()
-        row = last.iloc[0]
-        # A node that is never ON has no column in the engine's table: its probability is 0.
-        outputs = {name: float(row[name]) if name in row.index else 0.0 for name in plan.outputs}
-        entropy = result.get_entropy_trajectory()["TH"]  # as in the original export
-        if trajectory_path is not None:
-            trajectory = result.get_nodes_probtraj()
-            trajectory = trajectory.reindex(columns=list(plan.outputs), fill_value=0.0)
-            trajectory.to_csv(trajectory_path, index_label="time")
-        record = {
-            "kind": "wt" if patient_id is None else "patient",
-            "index": index,
-            "patient_id": patient_id,
-            "status": "ok",
-            "outputs": outputs,
-            "th": float(entropy.iloc[-1]),
-            "final_time": float(last.index[0]),
-            "changes": len(change.changes),
-            "skipped": len(change.skipped),
-            "seconds": round(time.monotonic() - started, 3),
-            "finished_at": utc_now().isoformat(),
-        }
-        if plan.keep_states:
-            # Engine labels such as "Out -- Z" (both ON) and "<nil>" (all outputs OFF).
-            record["states"] = {str(k): float(v) for k, v in result.get_last_states_probtraj().iloc[0].items()}
-        return record
-    except Exception as exc:  # noqa: BLE001 - recorded, not raised
-        logger.warning("Reading cohort results failed for %s: %s", patient_id or "WT", exc)
-        return _failure(index, patient_id, f"Could not read the engine results: {exc}", seconds=time.monotonic() - started)
-    finally:
-        if directory:
-            shutil.rmtree(directory, ignore_errors=True)
+    return {
+        "kind": "wt" if patient_id is None else "patient",
+        "index": index,
+        "patient_id": patient_id,
+        "status": "ok",
+        **found,
+        "changes": len(change.changes),
+        "skipped": len(change.skipped),
+        "seconds": round(time.monotonic() - started, 3),
+        "finished_at": utc_now().isoformat(),
+    }
 
 
 # ---------------------------------------------------------------------------
 # Durable files
 # ---------------------------------------------------------------------------
-
-
-def _atomic_write_json(path: Path, payload: dict) -> None:
-    temporary = path.with_name(f".{path.name}.tmp")
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
 
 
 def read_journal(path: Path) -> tuple[dict | None, dict[str, dict]]:
@@ -411,28 +452,12 @@ def read_journal(path: Path) -> tuple[dict | None, dict[str, dict]]:
     """
     wt: dict | None = None
     patients: dict[str, dict] = {}
-    if not path.is_file():
-        return wt, patients
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for record in read_records(path):
         if record.get("kind") == "wt":
             wt = record
         else:
             patients[record["patient_id"]] = record
     return wt, patients
-
-
-def _versions() -> dict[str, str]:
-    found = {}
-    for package in ("mcp-biomodelling-servers", "maboss", "cmaboss"):
-        try:
-            found[package] = metadata.version(package)
-        except metadata.PackageNotFoundError:
-            found[package] = "unknown"
-    return found
 
 
 # ---------------------------------------------------------------------------
@@ -463,8 +488,12 @@ class RunStatus:
         return self.total - self.done - self.failed
 
 
-class CohortRun:
+class CohortRun(BackgroundRun):
     """One cohort run: its plan, its files, and the background thread working through it."""
+
+    label = "Cohort run"
+    status_tool = "get_cohort_status"
+    cancel_tool = "cancel_cohort_run"
 
     def __init__(
         self,
@@ -474,28 +503,10 @@ class CohortRun:
         plan: CohortPlan,
         directory: Path,
     ) -> None:
-        self.run_id = run_id
-        self.session_id = session_id
-        self.model = model
+        super().__init__(run_id, session_id, model, directory, prefix="cohort")
         self.plan = plan
-        self.directory = directory
-        self.manifest_path = safe_artifact_path(directory, f"cohort_{run_id}_manifest.json")
-        self.journal_path = safe_artifact_path(directory, f"cohort_{run_id}_results.jsonl")
-        self.state = "running"
-        self.error: str | None = None
-        self.attempts: list[dict] = []
-        self.created_at = utc_now()
-        self._lock = threading.RLock()
-        self._journal_lock = threading.Lock()
-        self._cancel = threading.Event()
-        self._thread: threading.Thread | None = None
         self._wt: dict | None = None
         self._results: dict[str, dict] = {}
-        self._attempt_started = 0.0
-        self._attempt_ended: float | None = None
-        self._attempt_done = 0
-        self._patients_started = 0.0
-        self._elapsed_before = 0.0  # wall seconds of the earlier attempts
 
     # -- paths ---------------------------------------------------------
 
@@ -504,39 +515,6 @@ class CohortRun:
         return safe_artifact_path(self.directory, f"cohort_{self.run_id}_trajectory_{label}.csv")
 
     # -- lifecycle -----------------------------------------------------
-
-    @property
-    def active(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
-
-    def start(self) -> None:
-        with self._lock:
-            self._begin_attempt()
-            self._write_manifest()
-            self._spawn()
-
-    def _begin_attempt(self) -> None:
-        self.state = "running"
-        self.error = None
-        self._cancel.clear()
-        self._attempt_started = time.monotonic()
-        self._attempt_ended = None
-        self._patients_started = 0.0
-        self._attempt_done = 0
-        self.attempts.append({"started_at": utc_now().isoformat(), "ended_at": None, "state": "running"})
-
-    def _spawn(self) -> None:
-        self._thread = threading.Thread(target=self._work, name=f"cohort-{self.run_id}", daemon=True)
-        self._thread.start()
-
-    def cancel(self) -> None:
-        """Stop starting new simulations; those already running finish and are kept."""
-        self._cancel.set()
-
-    def join(self, timeout: float | None = None) -> None:
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout)
 
     def resume(self, model: LoadedModel, profiles: dict[str, Profile]) -> int:
         """Simulate again what is missing or failed; returns how many simulations remain.
@@ -557,10 +535,7 @@ class CohortRun:
             remaining = self._remaining()
             if not remaining and self._wt_ok():
                 raise ValueError("Nothing to resume: every simulation of this run succeeded.")
-            self._elapsed_before += (self._attempt_ended or time.monotonic()) - self._attempt_started
-            self._begin_attempt()
-            self._write_manifest()
-            self._spawn()
+            self._restart()
             return len(remaining) + (0 if self._wt_ok() else 1)
 
     # -- state ---------------------------------------------------------
@@ -584,11 +559,6 @@ class CohortRun:
             failed = [r for r in patients.values() if r["status"] == "failed"]
             ok = [r for r in patients.values() if r["status"] == "ok"]
             total = len(self.plan.patients)
-            elapsed = self._elapsed_before + (self._attempt_ended or time.monotonic()) - self._attempt_started
-            eta = None
-            if self.state == "running" and self._attempt_done and self._patients_started:
-                per_patient = (time.monotonic() - self._patients_started) / self._attempt_done
-                eta = max(0.0, per_patient * (total - len(ok) - len(failed)))
             wt_status = "pending" if self._wt is None else self._wt["status"]
             return RunStatus(
                 cohort_run_id=self.run_id,
@@ -597,8 +567,8 @@ class CohortRun:
                 done=len(ok),
                 failed=len(failed),
                 wt_status=wt_status,
-                elapsed_seconds=round(elapsed, 1),
-                eta_seconds=None if eta is None else round(eta, 1),
+                elapsed_seconds=round(self.elapsed_seconds(), 1),
+                eta_seconds=_rounded(self.eta_seconds(total - len(ok) - len(failed))),
                 workers=self.plan.workers,
                 attempts=len(self.attempts),
                 failures=[
@@ -614,11 +584,7 @@ class CohortRun:
     # -- the work ------------------------------------------------------
 
     def _record(self, record: dict) -> None:
-        line = json.dumps(record, sort_keys=True)
-        with self._journal_lock, open(self.journal_path, "a", encoding="utf-8") as journal:
-            journal.write(line + "\n")
-            journal.flush()
-            os.fsync(journal.fileno())
+        self._append_journal(record)
         with self._lock:
             if record["kind"] == "wt":
                 self._wt = record
@@ -637,91 +603,47 @@ class CohortRun:
             if self._cancel.is_set():
                 self._finish("cancelled")
                 return
-            stopped_early = self._simulate_patients()
+            kept = set(self.plan.keep_trajectories)
+
+            def simulate(unit: tuple[int, str]) -> dict:
+                index, patient = unit
+                return simulate_one(
+                    self.model, self.plan, index, patient, self.trajectory_path(index) if patient in kept else None
+                )
+
+            stopped_early = self._run_pool(self._remaining(), simulate, self._record, self.plan.workers)
             self._finish("cancelled" if stopped_early else "completed")
         except Exception as exc:  # noqa: BLE001 - the run must end in a recorded state
             logger.exception("Cohort run %s crashed", self.run_id)
             self._finish("failed", f"Internal error: {type(exc).__name__}: {exc}")
 
-    def _simulate_patients(self) -> bool:
-        """Simulate the missing patients; returns True if cancelled before all were started."""
-        kept = set(self.plan.keep_trajectories)
-        self._patients_started = time.monotonic()
-        pending: dict[Future, tuple[int, str]] = {}
-        queue = deque(self._remaining())
-        stopped_early = False
-
-        def submit(pool: ThreadPoolExecutor) -> bool:
-            nonlocal stopped_early
-            if not queue:
-                return False
-            if self._cancel.is_set():
-                stopped_early = True
-                return False
-            index, patient = queue.popleft()
-            path = self.trajectory_path(index) if patient in kept else None
-            pending[pool.submit(simulate_one, self.model, self.plan, index, patient, path)] = (index, patient)
-            return True
-
-        with ThreadPoolExecutor(max_workers=self.plan.workers, thread_name_prefix=f"cohort-{self.run_id}") as pool:
-            while len(pending) < self.plan.workers and submit(pool):
-                pass
-            while pending:
-                finished, _ = wait(pending, return_when=FIRST_COMPLETED)
-                for future in finished:
-                    pending.pop(future)
-                    self._record(future.result())
-                while len(pending) < self.plan.workers and submit(pool):
-                    pass
-        return stopped_early
-
-    def _finish(self, state: str, error: str | None = None) -> None:
-        with self._lock:
-            self.state = state
-            self.error = error
-            self._attempt_ended = time.monotonic()
-            self.attempts[-1]["ended_at"] = utc_now().isoformat()
-            self.attempts[-1]["state"] = state
-            try:
-                self._write_manifest()
-            except OSError as exc:  # the session's files may have been removed under us
-                logger.warning("Could not write the manifest of cohort run %s: %s", self.run_id, exc)
-
     # -- manifest ------------------------------------------------------
 
-    def _write_manifest(self) -> None:
+    def _manifest(self) -> dict:
         plan = self.plan
-        _atomic_write_json(
-            self.manifest_path,
-            {
-                "cohort_run_id": self.run_id,
-                "session_id": self.session_id,
-                "state": self.state,
-                "error": self.error,
-                "created_at": self.created_at.isoformat(),
-                "attempts": self.attempts,
-                "model_revision": self.model.revision,
-                "profiles": [
-                    {"name": p.name, "kind": p.kind, "hash": p.content_hash} for p in plan.profiles
-                ],
-                "rate_factor": plan.rate_factor,
-                "reset_inputs_to": plan.reset_inputs_to,
-                "outputs": list(plan.outputs),
-                "settings": {
-                    "sample_count": plan.settings.sample_count,
-                    "max_time": plan.settings.max_time,
-                    "time_tick": plan.settings.time_tick,
-                    "seed": plan.settings.seed,
-                    "thread_count": plan.settings.thread_count,
-                },
-                "workers": plan.workers,
-                "engine_versions": _versions(),
-                "patients": list(plan.patients),
-                "trajectories_kept": list(plan.keep_trajectories),
-                "keep_states": plan.keep_states,
-                "results_journal": self.journal_path.name,
+        return {
+            **self._manifest_common(),
+            "cohort_run_id": self.run_id,
+            "profiles": [{"name": p.name, "kind": p.kind, "hash": p.content_hash} for p in plan.profiles],
+            "rate_factor": plan.rate_factor,
+            "reset_inputs_to": plan.reset_inputs_to,
+            "outputs": list(plan.outputs),
+            "settings": {
+                "sample_count": plan.settings.sample_count,
+                "max_time": plan.settings.max_time,
+                "time_tick": plan.settings.time_tick,
+                "seed": plan.settings.seed,
+                "thread_count": plan.settings.thread_count,
             },
-        )
+            "workers": plan.workers,
+            "patients": list(plan.patients),
+            "trajectories_kept": list(plan.keep_trajectories),
+            "keep_states": plan.keep_states,
+        }
+
+
+def _rounded(seconds: float | None) -> float | None:
+    return None if seconds is None else round(seconds, 1)
 
 
 def new_run_id() -> str:

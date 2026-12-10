@@ -224,14 +224,16 @@ server can read the producer's artifact directory. Some hosts (for example
 Claude Science) run every MCP server in its own sandbox with a private
 filesystem. There, transfer the handoff as a value instead:
 
-1. Call `export_neko_handoff`, `export_biomass_handoff` or `export_maboss_handoff`
+1. Call `export_neko_handoff`, `export_biomass_handoff`, `export_maboss_handoff`,
+   `export_maboss_profile_handoff` or PROFILE's `export_patient_model`
    as usual and keep the returned manifest path.
-2. Call `export_handoff_bundle(manifest_path=...)` on the same server (NeKo or
-   MaBoSS). It returns one JSON object that holds the manifest and every file
+2. Call `export_handoff_bundle(manifest_path=...)` on the same server (NeKo,
+   MaBoSS or PROFILE). It returns one JSON object that holds the manifest and every file
    it references, transitively, keyed by SHA-256. It reads only files on disk,
    so it also works after the exporting session has ended.
-3. Pass that object unchanged as `handoff_bundle` to `import_neko_handoff`
-   (MaBoSS or BioMASS) or `import_maboss_handoff` (PhysiCell), instead of
+3. Pass that object unchanged as `handoff_bundle` to the importing tool
+   (`import_neko_handoff` in MaBoSS or BioMASS, `import_maboss_handoff` in
+   PhysiCell or PROFILE, `import_profile_handoff` in MaBoSS), instead of
    `manifest_path`.
 
 The importer checks every digest, stores the files under

@@ -6,8 +6,9 @@ the patients, and screens treatments. It ports the simulation half of
 [sysbio-curie/PROFILE](https://github.com/sysbio-curie/PROFILE) (Béal et al.,
 *Front. Physiol.* 2019) to the Model Context Protocol (MCP).
 
-Profiles are CSV files that you provide. The server does not generate them from
-raw omics data.
+Profiles are CSV files that you provide. A `mutants` profile can also be built
+from mutation and copy-number files; the server does not process RNA or protein
+data.
 
 ## Installation and startup
 
@@ -45,6 +46,24 @@ versions, plugins, client configuration and shared runtime behavior.
 | `rates_basic` | 0 to 1, NA | scales the up and down rates of `X`, sets its initial state |
 | `rates_advanced` | 0 to 1, NA | scales the rates of the nodes that `X` regulates |
 
+## From mutation and copy-number files
+
+`build_mutant_profile` reads a mutation file (MAF) and/or a discrete copy-number
+matrix, as distributed by cBioPortal, applies the rules of the original PROFILE
+and loads the resulting `mutants` profile:
+
+```
+build_mutant_profile(name="genomic", mutations_path="data_mutations_extended.txt",
+                     cna_path="data_CNA.txt", mapping_path="Fumia_namesToHugo_curated.txt",
+                     oncokb_path="allAnnotatedVariants.txt", drivers_path="2020_pancancer.csv",
+                     symbols_path="HUGO_Entrez.txt", sample_id_length=15)
+```
+
+The mapping, OncoKB, driver and symbol files above are those of the original
+repository. OncoKB and the driver list are yours to supply, under their own
+terms; without them only truncating mutations and copy-number changes get a
+value. `sample_id_length=15` is for TCGA barcodes.
+
 ## From a model file to cohort results
 
 The pipeline is: model file, MaBoSS, PROFILE.
@@ -76,7 +95,7 @@ and pass `handoff_bundle` instead of `manifest_path`.
 |---|---|
 | Sessions | `create_session`, `list_sessions`, `list_artifact_sessions`, `set_default_session`, `delete_session` |
 | Model | `load_model`, `import_maboss_handoff`, `inspect_model` |
-| Profiles | `load_profile`, `list_profiles`, `inspect_profile`, `preview_personalization` |
+| Profiles | `load_profile`, `build_mutant_profile`, `list_profiles`, `inspect_profile`, `preview_personalization` |
 | Cohort runs | `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run` |
 | Results | `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results` |
 | Treatments | `screen_treatments`, `get_screen_status`, `cancel_screen`, `resume_screen`, `get_screen_results` |
@@ -110,7 +129,7 @@ the profile hashes and the applied changes, but no profile values. Pass
   `.bnd` and `.cfg` files to use those kinds. Treatments work on any node.
 - Outputs are required for every run, from 1 to 10 nodes.
 - A session holds one model and runs one cohort or screen at a time.
-- No profile generation from omics data and no survival analysis.
+- No profile generation from RNA or protein data, and no survival analysis.
 - Results are model predictions, not clinical evidence.
 
 ## Credits and license

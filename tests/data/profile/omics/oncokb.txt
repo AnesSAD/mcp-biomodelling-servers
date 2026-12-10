@@ -1,0 +1,7 @@
+Gene	Alteration	Oncogenicity	Mutation Effect
+TP53	R175H	invented	Loss-of-function
+PIK3CA	H1047R	invented	Gain-of-function
+PTEN	R130*	invented	Gain-of-function
+AKT1	E17K	invented	Gain-of-function
+KRAS	G12D	invented	Likely Gain-of-function
+BRAF	V600E	invented	Switch-of-function

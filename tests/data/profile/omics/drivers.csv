@@ -1,0 +1,8 @@
+Invented driver table
+gene;oncogene q-value;tsg q-value
+RB1;0.9;0.01
+TP53;0.9;0.0
+MYC;0.1;0.9
+HRAS;0.02;0.9
+CCND1;0.01;0.02
+RAF1;0.11;0.5

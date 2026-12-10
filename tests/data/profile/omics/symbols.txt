@@ -1,0 +1,3 @@
+HGNC ID	Approved Symbol	Entrez Gene ID
+HGNC:3708	VEGFD	2277
+HGNC:11998	TP53	7157

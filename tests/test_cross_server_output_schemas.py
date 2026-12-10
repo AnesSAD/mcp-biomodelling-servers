@@ -98,6 +98,7 @@ EXPECTED_NAMED_OUTPUTS = {
         "export_handoff_bundle": "ProfileHandoffBundle",
         "inspect_model": "ModelInspectionResult",
         "load_profile": "ProfileLoadResult",
+        "build_mutant_profile": "MutantProfileResult",
         "list_profiles": "ProfileListResult",
         "inspect_profile": "ProfileInspectionResult",
         "preview_personalization": "PersonalizationPreview",
@@ -149,7 +150,7 @@ EXPECTED_TOOL_COUNTS = {
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
-    "PROFILE": 29,
+    "PROFILE": 30,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {

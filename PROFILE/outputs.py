@@ -228,6 +228,40 @@ class ProfileLoadResult(ProfileSummary):
     warnings: list[str]
 
 
+class MutationAssignment(StructuredOutputModel):
+    """What became of the mutation records of the model's genes."""
+
+    records: int = Field(ge=0)
+    truncating: int = Field(ge=0, description="Set to 0 because the variant truncates the protein.")
+    oncokb: int = Field(ge=0, description="Value taken from the OncoKB table.")
+    driver: int = Field(ge=0, description="Value inferred from the gene's driver role.")
+    unassigned: int = Field(ge=0)
+    conflicts: int = Field(ge=0, description="Patient-gene pairs with both 0 and 1; 0 was kept.")
+
+
+class CopyNumberCalls(StructuredOutputModel):
+    """GISTIC calls of the model's genes."""
+
+    amplifications: int = Field(ge=0)
+    deep_deletions: int = Field(ge=0)
+    used: int = Field(ge=0, description="Calls that gave a value (the mutation had none).")
+
+
+class MutantProfileResult(ProfileLoadResult):
+    """Result of ``build_mutant_profile``: how the values were derived, and the validation report."""
+
+    sources: list[Literal["mutations", "cna"]]
+    mutation_patients: int | None = Field(ge=0)
+    cna_patients: int | None = Field(ge=0)
+    patients_only_in_mutations: NameList = Field(description="Left out: absent from the copy-number file.")
+    patients_only_in_cna: NameList = Field(description="Left out: absent from the mutation file.")
+    mutations: MutationAssignment | None
+    copy_number: CopyNumberCalls | None
+    protein_change_column: str | None
+    tables_not_supplied: list[Literal["oncokb", "drivers"]]
+    csv_file: ArtifactFileSummary
+
+
 class ProfileListEntry(ProfileSummary):
     patients_outside_intersection: int = Field(
         ge=0,

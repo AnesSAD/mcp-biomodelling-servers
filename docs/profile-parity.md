@@ -161,9 +161,44 @@ checked on this model only.
 Its data is described in
 [tests/data/profile/README.md](../tests/data/profile/README.md).
 
+## Mutant profiles from omics files
+
+`build_mutant_profile` ports the mutation and copy-number code of the original
+notebooks (`Fumia_META_profiles.Rmd`, `Fumia_TCGA_profiles.Rmd`, commit
+`87db279`). It was compared with that code, run unchanged in R in a container
+without network, on the data the repository holds, with Fumia2013's gene
+mapping and the original's OncoKB, driver and HGNC tables.
+
+| Profile | Patients | Cells | Cells with a value | Differ from the original code | Differ from the published file |
+|---|---:|---:|---:|---:|---:|
+| TCGA mutations | 817 | 56373 | 891 | 0 | 0 |
+| TCGA copy number | 816 | 62016 | 2420 | 0 | 0 |
+| TCGA merged | 816 | 62016 | 3261 | 0 | 0 |
+| METABRIC mutations | 2369 | 40273 | 2513 | 0 | 0 |
+
+Unlike the simulation results, the published profile files match today's code.
+
+- **The symbol table matters.** The TCGA copy-number file lists the model gene
+  `VEGFD` under its old name `FIGF`. Without `symbols_path` its calls are lost.
+- **Not covered:** METABRIC copy number, because the external download the
+  original points to no longer works. RNA and protein profiles are not ported.
+- **One extension,** without an original to compare with: `HGVSp_Short` is read
+  when a file has no `MA:protein.change` column.
+
+To reproduce (Docker and network access for the first command):
+
+```bash
+python scripts/profile_parity/generate_profile_reference.py WORKDIR
+python scripts/profile_parity/compare_profiles.py WORKDIR
+```
+
+`tests/test_profile_omics.py` runs without Docker on invented inputs covering one
+rule each, with expected tables produced by the original code.
+
 ## Limits
 
 - One model. Zanudo, Cohen and Montagud2021 were not compared.
 - 20 patients against the original script.
-- Parity covers personalization and simulation. Treatment screening has no
-  counterpart in this comparison.
+- Parity covers profile building from mutations and copy number,
+  personalization and simulation. Treatment screening has no counterpart in this
+  comparison.

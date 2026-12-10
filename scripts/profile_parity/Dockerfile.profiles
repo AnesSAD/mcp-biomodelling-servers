@@ -1,0 +1,7 @@
+# Runs the R code of the original sysbio-curie/PROFILE profile notebooks.
+# See generate_profile_reference.py.
+FROM debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends r-base-core r-cran-dplyr r-cran-tidyr r-cran-readr \
+      r-cran-tibble r-cran-purrr r-cran-magrittr \
+ && rm -rf /var/lib/apt/lists/*

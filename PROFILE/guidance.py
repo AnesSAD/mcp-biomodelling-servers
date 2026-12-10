@@ -6,8 +6,10 @@ PROFILE_SERVER_INSTRUCTIONS = (
     "then read what PROFILE derived from it (node kinds, regulators, nodes that "
     "cannot receive rate changes) with `inspect_model`. Load each patient profile "
     "CSV with `load_profile` (a name and a kind) and read its validation report "
-    "(dropped columns, columns without effect, patient coverage) before using it, "
-    "and check a patient's personalization with `preview_personalization` (it lists "
+    "(dropped columns, columns without effect, patient coverage) before using it. "
+    "When the user has mutation and copy-number files instead of a profile, "
+    "`build_mutant_profile` makes the `mutants` profile from them. Then "
+    "check a patient's personalization with `preview_personalization` (it lists "
     "every change; nothing is simulated). Simulate the cohort with `run_cohort` (output nodes are "
     "required; it runs in the background, follow it with `get_cohort_status`), then read "
     "it with `get_cohort_results`, compare clinical groups with `compare_groups`, draw it "
@@ -42,7 +44,8 @@ sysbio-curie/PROFILE (Béal et al. 2018).
 4. **Inspect nodes:** `inspect_model(nodes=[...])`, or page through all nodes
    with `offset`/`limit` and an optional `kind` filter.
 5. **Load profiles:** `load_profile(name, kind, csv_path=... | csv_text=...)`, one
-   call per file; read the validation report (section 3).
+   call per file; read the validation report (section 3). From mutation and
+   copy-number files, use `build_mutant_profile` instead (section 3).
 6. **Review them:** `list_profiles()` for kinds, hashes and patient overlap;
    `inspect_profile(name)` for per-patient coverage, or
    `inspect_profile(name, patients=[...])` for values.
@@ -121,6 +124,33 @@ Rules:
 * A session may hold several profiles. A cohort run only simulates patients that
   are in **every** profile it combines; `list_profiles` shows how many patients
   each profile would lose.
+
+### Building a mutant profile from omics files
+`build_mutant_profile(name, mutations_path=..., cna_path=..., mapping_path=...)`
+makes a `mutants` profile from a MAF mutation file and/or a discrete (GISTIC)
+copy-number matrix, as cBioPortal distributes them, and loads it. Files are read
+from paths only. The rules are those of the original PROFILE:
+
+1. Truncating mutations (nonsense, frameshift, splice site, translation start): 0.
+2. A variant listed in OncoKB takes its effect (loss of function 0, gain 1),
+   even if it truncates the protein or is silent.
+3. Otherwise, in a driver gene (q-value <= 0.1) and only if SIFT says
+   deleterious or PolyPhen damaging: oncogene 1, tumour suppressor 0.
+4. Within one patient and gene, a value beats none and 0 beats 1.
+5. Copy number: +2 gives 1, -2 gives 0, anything else nothing.
+6. With both files, the mutation wins and only patients present in both are
+   kept. Genes are then mapped to nodes: all genes of a node must agree.
+
+* `oncokb_path` and `drivers_path` are optional and **supplied by the user**
+  (OncoKB has its own licence; none is shipped). Without them, rules 2 and 3 do
+  not apply: say so to the user, using the unassigned count of the report.
+* `mapping_path` is needed unless node names are gene symbols.
+* TCGA mutation barcodes are longer than copy-number sample IDs: pass
+  `sample_id_length=15`.
+* `symbols_path` (HGNC table) renames old symbols in the copy-number file; a model
+  gene listed under an old name is otherwise missed.
+* Read the report: records per rule, conflicts, patients left out, and the same
+  validation as `load_profile`. The profile is also written as a CSV.
 
 ## 4. Personalization
 Each patient's model is the generic model plus the changes below, applied in this
@@ -281,7 +311,7 @@ want, for one patient, several, or a whole cohort.
 * **Sessions:** `create_session`, `list_sessions`, `list_artifact_sessions`,
   `set_default_session`, `delete_session`
 * **Model:** `load_model`, `import_maboss_handoff`, `inspect_model`
-* **Profiles:** `load_profile`, `list_profiles`, `inspect_profile`
+* **Profiles:** `load_profile`, `build_mutant_profile`, `list_profiles`, `inspect_profile`
 * **Personalization:** `preview_personalization`
 * **Cohort:** `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run`
 * **Results:** `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results`

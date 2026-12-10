@@ -51,6 +51,7 @@ specs 01–06 are accepted.
 | `load_profile(name, kind, csv_path? / csv_text?, mapping_path?)` | Load one profile table and return the validation report. |
 | `inspect_profile(name, patients?)` | Coverage summary, or values for selected patients. |
 | `list_profiles()` | Profiles in the session with their kinds and hashes. |
+| `build_mutant_profile(name, mutations_path?, cna_path?, mapping_path?, oncokb_path?, drivers_path?, symbols_path?, sample_id_length?)` | Build a `mutants` profile from omics files and load it (spec 11, added 2026-12-10). |
 
 ### Personalization (spec 03)
 

@@ -1,6 +1,7 @@
 # 11 — Profile generation (future)
 
-Status: Accepted — future work, not part of V1 (2026-12-09)
+Status: step 1 (mutations and CNA) implemented 2026-12-10; RNA and proteins are
+future work.
 
 ## Purpose
 
@@ -27,10 +28,11 @@ placeholders because of their size or licensing.
 ### Mutations → binary (lines ~120–235)
 
 - Truncating or inactivating mutations → 0.
-- Missense variants found in OncoKB → 1 for "Gain-of-function", 0 for
-  "Loss-of-function".
-- Other missense variants → inferred from the gene's oncogene vs
-  tumour-suppressor status (Tokheim q-values).
+- Any variant found in OncoKB → 1 if its effect mentions "Gain", 0 if "Loss",
+  **even if it is truncating or silent** (corrected 2026-12-10).
+- Other variants that are neither truncating nor silent, in a driver gene
+  (Tokheim q ≤ 0.1), and **only if SIFT says deleterious or PolyPhen damaging**
+  (corrected 2026-12-10): oncogene → 1, tumour suppressor → 0 (it wins).
 - When a patient has both 0 and 1 for a gene, 0 is kept: inactivating
   mutations dominate.
 
@@ -78,9 +80,22 @@ spec 02.
 1. **First part to port.** **Decided (2026-12-09):** mutations + CNA.
 2. **R or Python.** **Decided (2026-12-09):** port to Python, so the server stays
    installable with `uvx` alone.
-3. **Separate server or PROFILE tools.** **Open**: decided when this work
-   starts.
+3. **Separate server or PROFILE tools.** **Decided (2026-12-10):** a tool in
+   PROFILE.
+4. **OncoKB and driver tables.** **Decided (2026-12-10):** optional, supplied by
+   the user, never shipped; the report states what was left unassigned.
+5. **Parity data.** **Decided (2026-12-10):** the original repository's TCGA and
+   METABRIC files. Its external download site (Bitbucket) no longer works.
+
+## Implementation notes (2026-12-10)
+
+- `PROFILE/services/omics.py`, tool `build_mutant_profile`. Parity: identical to
+  the original code and published files for TCGA mutations, CNA and merged
+  profiles and METABRIC mutations (`docs/profile-parity.md`).
+- The original renames copy-number genes through a HUGO/Entrez table. This
+  matters (`FIGF` → `VEGFD` in Fumia), hence the optional `symbols_path`.
+- Extension: `HGVSp_Short` is accepted when `MA:protein.change` is absent.
 
 ## Out of scope
 
-Everything in this spec, for V1.
+RNA and protein processing, until it is planned.

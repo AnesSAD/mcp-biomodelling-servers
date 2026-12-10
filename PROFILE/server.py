@@ -2,7 +2,8 @@
 
 Implemented so far (specs 01-06 and 09, base): sessions, model loading and
 inspection, patient profiles, personalization, cohort runs and results, and
-treatment screening, and handoffs with MaBoSS and PhysiCell (spec 08).
+treatment screening, handoffs with MaBoSS and PhysiCell (spec 08), and mutant
+profiles from mutation and copy-number files (spec 11, step 1).
 """
 import logging
 import math
@@ -64,10 +65,7 @@ from .outputs import (
     PERSONALIZATION_METHOD,
     PROFILE_KIND,
     ChangeRecord,
-    CoverageSummary,
     HandoffModelLoadResult,
-    IgnoredColumn,
-    MappingSummary,
     ModelInspectionResult,
     ModelLoadResult,
     NameList,
@@ -86,14 +84,12 @@ from .outputs import (
     ProfileSessionSummary,
     ProfileSummary,
     SkippedRecord,
-    UnknownColumn,
 )
 from .services.model import LoadedModel, NodeInfo
 from .services.model import load_model as _load_model
 from .services.personalize import METHODS as _METHODS
 from .services.personalize import personalize as _personalize
 from .services.profiles import (
-    Profile,
     build_profile,
     patient_intersection,
     read_mapping,
@@ -105,17 +101,27 @@ from .tools import (
     handoffs as _handoff_tools,  # noqa: F401  (registers the export and bundle tools)
 )
 from .tools import (
+    omics as _omics_tools,  # noqa: F401  (registers the profile-building tool)
+)
+from .tools import (
+    resources as _resources,  # noqa: F401  (registers the session resources)
+)
+from .tools import (
     results as _results_tools,  # noqa: F401  (registers the results tools)
 )
 from .tools import (
     screens as _screens_tools,  # noqa: F401  (registers the treatment screening tools)
 )
-from .tools import (
-    resources as _resources,  # noqa: F401  (registers the session resources)
-)
 from .tools.guidance import (  # noqa: F401  (registers the prompt and resources)
     profile_agent_manual_resource,
     profile_workflow_prompt,
+)
+from .tools.profile_report import (
+    MAX_REPORTED_COLUMNS,
+    coverage_line,
+    coverage_report,
+    load_fields,
+    summary,
 )
 
 __all__ = [
@@ -626,51 +632,7 @@ def inspect_model(
 # ---------------------------------------------------------------------------
 
 MAX_INSPECTED_PATIENTS = 25
-MAX_REPORTED_COLUMNS = 100
 LIST_LIMIT = 100
-
-
-def _summary(profile: Profile) -> dict:
-    return {
-        "name": profile.name,
-        "kind": profile.kind,
-        "profile_hash": profile.content_hash,
-        "patient_count": len(profile.frame),
-        "node_count": profile.frame.shape[1],
-        "source_column_count": profile.source_column_count,
-        "aggregation": profile.aggregation,
-        "ignored_column_count": len(profile.ignored_columns),
-        "zero_coverage_patient_count": len(profile.zero_coverage_patients),
-    }
-
-
-def _coverage(profile: Profile) -> CoverageSummary:
-    coverage = profile.coverage
-    return CoverageSummary(
-        minimum=int(coverage.min()),
-        median=float(coverage.median()),
-        maximum=int(coverage.max()),
-        zero_coverage_patients=NameList.of(profile.zero_coverage_patients),
-    )
-
-
-def _coverage_line(coverage: CoverageSummary) -> str:
-    return (
-        f"Coverage per patient (values that change the model): min {coverage.minimum}, "
-        f"median {coverage.median:g}, max {coverage.maximum}."
-    )
-
-
-def _mapping_summary(profile: Profile) -> MappingSummary | None:
-    report = profile.mapping
-    if report is None:
-        return None
-    return MappingSummary(
-        mapped_nodes=report.mapped_nodes,
-        nodes_not_in_model=NameList.of(report.nodes_not_in_model),
-        nodes_without_profile_genes=NameList.of(report.nodes_without_profile_genes),
-        nodes_with_missing_genes=NameList.of(report.nodes_with_missing_genes),
-    )
 
 
 @tool(
@@ -734,26 +696,7 @@ def load_profile(
     sess.add_profile(profile)
     logger.info("PROFILE profile loaded: %s (%s), %d patients", name, kind, len(profile.frame))
 
-    coverage = _coverage(profile)
-    report = ProfileLoadResult(
-        **_summary(profile),
-        server="PROFILE",
-        session_id=sess.session_id,
-        model_revision=model.revision,
-        columns=NameList.of(profile.nodes),
-        unknown_column_total=len(profile.unknown_columns),
-        unknown_columns=[
-            UnknownColumn(column=column, suggestions=suggestions)
-            for column, suggestions in list(profile.unknown_columns.items())[:MAX_REPORTED_COLUMNS]
-        ],
-        ignored_columns=[
-            IgnoredColumn(column=column, reason=reason)
-            for column, reason in list(profile.ignored_columns.items())[:MAX_REPORTED_COLUMNS]
-        ],
-        coverage=coverage,
-        mapping=_mapping_summary(profile),
-        warnings=profile.warnings,
-    )
+    report = ProfileLoadResult(**load_fields(profile, sess.session_id, model))
     source = (
         f"{report.source_column_count} CSV columns, genes aggregated to nodes by {report.aggregation}"
         if profile.mapping
@@ -762,7 +705,7 @@ def load_profile(
     lines = [
         f"Profile {name!r} ({kind}) loaded: {report.patient_count} patients, "
         f"{report.node_count} node columns kept ({source}). Hash {report.profile_hash[:12]}.",
-        _coverage_line(coverage),
+        coverage_line(report.coverage),
         *(f"WARNING: {message}" for message in report.warnings),
         f"\nNEXT STEP: call inspect_profile(name={name!r}) to review patients, or load another profile.",
     ]
@@ -794,7 +737,7 @@ def list_profiles(
         model_revision=sess.model.revision if sess.model else None,
         count=len(profiles),
         profiles=[
-            ProfileListEntry(**_summary(p), patients_outside_intersection=len(excluded.get(p.name, [])))
+            ProfileListEntry(**summary(p), patients_outside_intersection=len(excluded.get(p.name, [])))
             for p in profiles
         ],
         common_patient_count=len(common) if len(profiles) > 1 else None,
@@ -869,11 +812,11 @@ def inspect_profile(
                 values=values,
             )
         )
-    coverage = _coverage(profile)
+    coverage = coverage_report(profile)
     payload = ProfileInspectionResult(
         server="PROFILE",
         session_id=sess.session_id,
-        summary=ProfileSummary(**_summary(profile)),
+        summary=ProfileSummary(**summary(profile)),
         coverage=coverage,
         patient_total=len(frame),
         patient_offset=start,
@@ -885,7 +828,7 @@ def inspect_profile(
     lines = [
         f"## Profile {name!r} ({profile.kind}): {len(frame)} patients, {frame.shape[1]} node columns, "
         f"hash {profile.content_hash[:12]}",
-        _coverage_line(coverage),
+        coverage_line(coverage),
     ]
     for record in records:
         detail = (

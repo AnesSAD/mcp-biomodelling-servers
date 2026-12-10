@@ -12,6 +12,8 @@ with per-patient profiles. It is a port of the simulation half of
   loading, the four personalization methods of the original, cohort simulation
   with a wild-type reference, group comparisons and plots, treatment screening,
   and patient model export.
+- PROFILE `build_mutant_profile`: a `mutants` profile from mutation (MAF) and
+  discrete copy-number files, with the rules of the original.
 - MaBoSS `export_maboss_profile_handoff` and `import_profile_handoff`, and
   PROFILE `import_maboss_handoff`, to move a generic model to PROFILE and a
   patient model back.

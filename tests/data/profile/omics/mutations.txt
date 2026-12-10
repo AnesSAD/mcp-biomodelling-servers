@@ -1,0 +1,27 @@
+#version 2.4
+Hugo_Symbol	Tumor_Sample_Barcode	Variant_Classification	MA:protein.change	SIFT	PolyPhen
+TP53	TCGA-ZZ-0001-01A-11D	Missense_Mutation	R175H	deleterious(0)	probably_damaging(1)
+PIK3CA	TCGA-ZZ-0001-01A-11D	Missense_Mutation	H1047R	tolerated(0.5)	benign(0)
+PTEN	TCGA-ZZ-0002-01A-11D	Nonsense_Mutation	R130*		
+RB1	TCGA-ZZ-0002-01A-11D	Frame_Shift_Del	Q10fs		
+AKT1	TCGA-ZZ-0003-01A-11D	Silent	E17K		
+KRAS	TCGA-ZZ-0003-01A-11D	Missense_Mutation	G12D		
+BRAF	TCGA-ZZ-0004-01A-11D	Missense_Mutation	V600E	deleterious(0)	probably_damaging(1)
+RB1	TCGA-ZZ-0004-01A-11D	Missense_Mutation	A1T	deleterious(0)	benign(0)
+MYC	TCGA-ZZ-0004-01A-11D	Missense_Mutation	A2T	tolerated(1)	possibly_damaging(0.6)
+MYC	TCGA-ZZ-0005-01A-11D	Missense_Mutation	A3T	tolerated(0.5)	benign(0)
+HRAS	TCGA-ZZ-0005-01A-11D	Missense_Mutation	A4T	deleterious(0)	probably_damaging(1)
+CCND1	TCGA-ZZ-0005-01A-11D	Missense_Mutation	A5T	deleterious(0)	probably_damaging(1)
+RAF1	TCGA-ZZ-0006-01A-11D	Missense_Mutation	A6T	deleterious(0)	probably_damaging(1)
+PIK3CA	TCGA-ZZ-0006-01A-11D	Missense_Mutation	H1047R	tolerated(0.5)	benign(0)
+PIK3CA	TCGA-ZZ-0006-01A-11D	Missense_Mutation	A7T	tolerated(0.5)	benign(0)
+AKT1	TCGA-ZZ-0006-01A-11D	Missense_Mutation	E17K	tolerated(0.5)	benign(0)
+AKT1	TCGA-ZZ-0006-01A-11D	Nonsense_Mutation	W80*		
+OTHERGENE	TCGA-ZZ-0007-01A-11D	Nonsense_Mutation	X1*		
+TP53	TCGA-ZZ-0008-01A-11D	Translation_Start_Site	M1V		
+RB1	TCGA-ZZ-0008-01A-11D	Splice_Site			
+PTEN	TCGA-ZZ-0008-01A-11D	Frame_Shift_Ins	K5fs		
+MYC	TCGA-ZZ-0008-01A-11D	Nonstop_Mutation	*9L		
+KRAS	TCGA-ZZ-0008-01A-11D	Splice_Region			
+TP53	TCGA-ZZ-0009-01A-11D	Nonsense_Mutation	R213*		
+AKT1	TCGA-ZZ-0011-01A-11D	Missense_Mutation	E17K	tolerated(0.5)	benign(0)

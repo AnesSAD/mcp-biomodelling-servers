@@ -55,9 +55,9 @@ CASES = {  # case -> profile kind -> subset, as in run_original.sh
 }
 
 
-def fetch(directory: Path) -> None:
+def fetch(directory: Path, files: dict[str, str] = FILES) -> None:
     """Download the original files, refusing any whose content differs from the pinned digest."""
-    for name, digest in FILES.items():
+    for name, digest in files.items():
         path = directory / name
         if not path.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)

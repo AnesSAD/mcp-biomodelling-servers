@@ -32,7 +32,7 @@ further development, and was only tested against a stub configuration.
 | 08 | [Handoffs](08-handoffs.md) | Accepted |
 | 09 | [Packaging and integration](09-packaging-and-integration.md) | Accepted |
 | 10 | [Validation and tests](10-validation-and-tests.md) | Accepted |
-| 11 | [Profile generation (future)](11-profile-generation.md) | Accepted (future work) |
+| 11 | [Profile generation](11-profile-generation.md) | Mutations and CNA done; RNA future |
 
 ## Spec format
 

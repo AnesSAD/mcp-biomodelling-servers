@@ -94,6 +94,19 @@ def test_reggraph_replaces_the_derived_graph(tmp_path):
     assert model.dual_regulations == {}
 
 
+def test_word_operator_logic_from_neko_gets_regulators(tmp_path):
+    # NeKo exports AND/OR/NOT; every rule must parse and yield its regulators.
+    bnd = node("P", "P") + node("A", "(P) AND NOT (T)") + node("T", "(A OR P)")
+    cfg = "sample_count = 10;\n" + "\n".join(f"$u_{n} = 1;\n$d_{n} = 1;" for n in "PAT")
+    (tmp_path / "w.bnd").write_text(bnd)
+    (tmp_path / "w.cfg").write_text(cfg)
+    model = load_model(tmp_path / "w.bnd", tmp_path / "w.cfg")
+    assert all(n.regulation is not None for n in model.nodes.values())
+    assert model.nodes["A"].regulation.activators == ("P",)
+    assert model.nodes["A"].regulation.inhibitors == ("T",)
+    assert model.nodes["T"].regulation.activators == ("A", "P")
+
+
 def test_malformed_model_is_reported(tmp_path):
     (tmp_path / "bad.bnd").write_text("Node A { logic = (A & ; }")
     (tmp_path / "bad.cfg").write_text("sample_count = 10;")

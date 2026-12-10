@@ -55,6 +55,27 @@ def test_operator_precedence_and_before_xor_before_or():
     )
 
 
+@pytest.mark.parametrize(
+    ("words", "symbols"),
+    [
+        # NeKo writes capitals; MaBoSS accepts word operators in any case.
+        ("((AKT1) AND NOT (PTEN))", "AKT1 & !PTEN"),
+        ("((CREB1 OR CHEK1))", "CREB1 | CHEK1"),
+        ("A xor B", "A ^ B"),
+        ("not A And b", "!A & b"),
+    ],
+)
+def test_word_operators_parse_like_symbols(words, symbols):
+    assert parse_logic(words) == parse_logic(symbols)
+
+
+def test_names_that_start_with_an_operator_word_stay_names():
+    assert parse_logic("NOTCH1 & ORC1 | ANDR & XORX") == parse_logic(
+        "(NOTCH1 & ORC1) | (ANDR & XORX)"
+    )
+    assert roles("NOT NOTCH1 OR ANDR") == (("ANDR",), ("NOTCH1",), ())
+
+
 def test_large_logic_falls_back_to_occurrence_signs():
     logic = " & ".join(f"V{i}" for i in range(21)) + " & !V0"
     regulation = regulation_of("X", logic)

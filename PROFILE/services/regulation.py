@@ -33,6 +33,8 @@ Signs = dict[str, set[str]]
 Node = tuple  # ("var", name) | ("const", 0|1) | ("not", n) | ("and"|"or"|"xor", [n...])
 
 _TOKEN = re.compile(rf"\s*(?:({NAME})|([01])|(!|&&?|\|\|?|\^|\(|\)))")
+# MaBoSS also accepts word operators, in any case (NeKo writes them in capitals).
+_WORD_OPERATORS = {"and": "&", "or": "|", "xor": "^", "not": "!"}
 
 
 class LogicSyntaxError(ValueError):
@@ -47,7 +49,11 @@ def _tokenize(logic: str) -> list[str]:
         match = _TOKEN.match(text, position)
         if match is None or match.end() == position:
             raise LogicSyntaxError(f"unexpected text at {text[position:position + 12]!r}")
-        tokens.append(match.group(1) or match.group(2) or match.group(3))
+        name = match.group(1)
+        if name is not None:
+            tokens.append(_WORD_OPERATORS.get(name.lower(), name))
+        else:
+            tokens.append(match.group(2) or match.group(3))
         position = match.end()
     return tokens
 

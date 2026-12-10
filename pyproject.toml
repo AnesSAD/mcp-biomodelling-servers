@@ -105,6 +105,7 @@ exclude = [
     "**/server.json",
     "**/.env",
     "**/.env.*",
+    "PROFILE/specs/**",
 ]
 
 [tool.hatch.build.targets.wheel.sources]
@@ -136,4 +137,5 @@ exclude = [
     "tests/**",
     "**/.env",
     "**/.env.*",
+    "PROFILE/specs/**",
 ]

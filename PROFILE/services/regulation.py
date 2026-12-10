@@ -225,7 +225,11 @@ def _regulation_from(signs: Signs, method: Method) -> Regulation:
 
 
 def regulation_of(node: str, logic: str) -> Regulation:
-    """Return the regulators of ``node``; a node's own occurrence is not one."""
+    """Return the regulators of ``node``, which is one of them if its own value matters.
+
+    An input ``X`` therefore activates itself, as in the original PROFILE's ``.reggraph``
+    files: ``rates_advanced`` counts these self-regulations.
+    """
     tree = parse_logic(logic)
     names = variables(tree)
     if len(names) <= MAX_FUNCTIONAL_VARIABLES:
@@ -234,7 +238,6 @@ def regulation_of(node: str, logic: str) -> Regulation:
     else:
         signs = occurrence_signs(tree)
         method = "syntactic"
-    signs.pop(node, None)
     return _regulation_from(signs, method)
 
 
@@ -248,7 +251,7 @@ class RegulatoryGraph:
 
     def dead_ends(self, nodes: list[str]) -> list[str]:
         """Nodes that no other node depends on (candidate outputs)."""
-        used = {r for regulation in self.by_node.values() for r in regulation.regulators}
+        used = {r for node, regulation in self.by_node.items() for r in regulation.regulators if r != node}
         return [name for name in nodes if name not in used]
 
 
@@ -269,8 +272,8 @@ def graph_from_reggraph(text: str, nodes: list[str]) -> RegulatoryGraph:
     """Parse the original ``target action player`` format (``->`` or ``-|``).
 
     A node that is both an activator and an inhibitor of one target is dual.
-    Self-regulation lines are ignored. Every node of the model gets an entry,
-    empty when it has no regulators.
+    A line such as ``X -> X`` makes ``X`` its own regulator. Every node of the
+    model gets an entry, empty when it has no regulators.
     """
     known = set(nodes)
     signs: dict[str, Signs] = {node: {} for node in nodes}
@@ -288,8 +291,7 @@ def graph_from_reggraph(text: str, nodes: list[str]) -> RegulatoryGraph:
         for name in (target, player):
             if name not in known:
                 raise ValueError(f"reggraph line {number}: unknown node {name!r}")
-        if target != player:
-            signs[target].setdefault(player, set()).add(_REGGRAPH_ACTIONS[action])
+        signs[target].setdefault(player, set()).add(_REGGRAPH_ACTIONS[action])
     graph = RegulatoryGraph(source="reggraph")
     for node, node_signs in signs.items():
         graph.by_node[node] = _regulation_from(node_signs, "reggraph")

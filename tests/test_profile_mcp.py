@@ -66,7 +66,7 @@ def test_load_model_reports_how_the_model_was_classified(files):
     assert not result.is_error
     report = result.structured_content
     assert report["server"] == "PROFILE" and report["session_id"] == sid
-    assert report["node_count"] == 6 and report["edge_count"] == 6
+    assert report["node_count"] == 6 and report["edge_count"] == 7  # input A regulates itself
     assert report["graph_source"] == "logic"
     assert report["input_nodes"]["names"] == ["A"]
     assert report["constant_nodes"]["names"] == ["K"]

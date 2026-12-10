@@ -108,7 +108,7 @@ def test_rates_advanced_scales_a_node_by_the_mean_of_its_regulators(model):
     assert one(result, "X", "$d_X", "rates_advanced").after == f(0.2)  # inhibitor B: scales $d directly
     assert one(result, "Out", "$u_Out", "rates_advanced").after == f(0.4)  # activator X
     assert not changes(result, node="Out", parameter="$d_Out")  # no inhibitor
-    assert not changes(result, node="A", parameter="$u_A")  # nothing regulates the input
+    assert one(result, "A", "$u_A", "rates_advanced").after == f(0.8)  # the input regulates itself
     assert one(result, "A", "istate", "rates_advanced").after == 0.8  # input nodes get their value
 
 

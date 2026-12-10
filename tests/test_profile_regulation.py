@@ -40,9 +40,11 @@ def test_variable_that_never_changes_the_result_is_not_a_regulator():
     assert roles("1") == ((), (), ())
 
 
-def test_self_reference_is_not_a_regulator():
-    assert roles("(A & !X) | B", node="X") == (("A", "B"), (), ())
-    assert roles("(X)", node="X") == ((), (), ())
+def test_a_node_regulates_itself_when_its_own_value_matters():
+    # As in the original .reggraph files, an input node activates itself.
+    assert roles("(X)", node="X") == (("X",), (), ())
+    assert roles("(A & !X) | B", node="X") == (("A", "B"), ("X",), ())
+    assert roles("(A & X) | (A & !X)", node="X") == (("A",), (), ())
 
 
 def test_operator_precedence_and_before_xor_before_or():
@@ -86,11 +88,11 @@ A -> A
 def test_reggraph_uses_target_action_player_and_detects_dual():
     graph = graph_from_reggraph(REGGRAPH, ["A", "B", "C"])
     assert graph.source == "reggraph"
-    assert graph.by_node["A"].activators == ("B",)
     assert graph.by_node["A"].inhibitors == ("C",)
     assert graph.by_node["B"].dual == ("C",)
     assert graph.by_node["C"].regulators == ()
-    assert graph.by_node["A"].regulators == ("B", "C")  # self-regulation line ignored
+    assert graph.by_node["A"].activators == ("A", "B")  # "A -> A" is kept
+    assert graph.dead_ends(["A", "B", "C"]) == ["A"]  # regulating only itself is still a dead end
 
 
 @pytest.mark.parametrize(

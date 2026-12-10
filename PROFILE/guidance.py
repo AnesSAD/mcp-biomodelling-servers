@@ -66,9 +66,12 @@ sysbio-curie/PROFILE (Béal et al. 2018).
 * **Regulators.** From each node's logic, by its truth table: an *activator*
   never switches the node OFF when turned ON, an *inhibitor* never switches it
   ON, a *dual* regulator does both (non-monotone logic such as XOR). Variables
-  that do not change the result are not regulators. A node's own occurrence in
-  its rule is ignored. For rules with more than 20 variables the signs of the
-  occurrences are used instead (`regulation_method = "syntactic"`).
+  that do not change the result are not regulators. A node is its own regulator
+  when its own value changes the result: an input `X` activates itself, so
+  `rates_advanced` also scales its rates, as the original PROFILE does.
+  Self-regulation does not stop a node from being a suggested output. For rules
+  with more than 20 variables the signs of the occurrences are used instead
+  (`regulation_method = "syntactic"`).
 * **`.reggraph` override.** Pass `reggraph_text` / `reggraph_path` to replace the
   derived graph with the original PROFILE format, one `target -> player`
   (activator) or `target -| player` (inhibitor) per line.

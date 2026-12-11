@@ -186,6 +186,29 @@ remove the reverse edge.
 These operations simplify later BNET export but change the scientific
 topology. Inspect the affected network and its history after applying them.
 
+## Reviewing the model with the user
+
+Before the network goes to MaBoSS, the user can look at it and correct it
+(specification: [specs/01-model-review.md](specs/01-model-review.md)).
+
+1. `show_network` draws the network (SVG: green arrows for stimulation, red bars
+   for inhibition) and lists its edges by number.
+2. `check_interactions` looks up proposed pairs, or existing edges on request,
+   in OmniPath and SIGNOR and checks the PMIDs on PubMed. Verdicts:
+   `supported`, `sign_conflict`, `contested`, `not_found`, `unavailable`.
+3. `propose_curation` checks a batch of changes without applying it: add or
+   remove an edge, change a sign, add, remove or replace a node.
+4. `apply_curation` applies the whole batch or nothing. A change the databases do
+   not support needs the user's own words, and is recorded as a user assertion.
+5. `record_validation` records the user's validation of one network state.
+
+`export_neko_handoff` writes the validation into the manifest (schema 2.2) and
+warns when the exported state was never validated or has changed since.
+Releases before this feature cannot read a 2.2 manifest.
+
+The database checks need network access, and send only gene identifiers and
+PMIDs.
+
 ## Inspecting topology and evidence
 
 The server offers both concise text and JSON-native structured results:
@@ -428,6 +451,7 @@ If MaBoSS cannot read NeKo's files (a host that sandboxes each server), call
 |---|---|
 | Sessions | `create_session`, `list_sessions`, `list_artifact_sessions`, `set_default_session`, `status`, `reset_network`, `delete_session` |
 | Construction and editing | `create_network`, `set_default_params`, `add_nodes`, `remove_gene`, `remove_interaction` |
+| Review with the user | `show_network`, `check_interactions`, `propose_curation`, `apply_curation`, `record_validation` |
 | Curation | `edit_interactions`, `remove_bimodal_interactions`, `remove_undefined_interactions` |
 | Inspection and evidence | `list_genes_and_interactions`, `filter_interactions`, `find_paths`, `get_references`, `analyze_connectivity`, `analyze_gene_set` |
 | Connection strategies | `preview_connection_impact`, `bridge_components`, `connect_targeted_nodes`, `apply_global_connection` |
@@ -440,6 +464,7 @@ If MaBoSS cannot read NeKo's files (a host that sandboxes each server), call
 |---|---|
 | `docs://neko/agent_manual` | Recommended agent workflow and operating rules |
 | `neko://session/{session_id}/history` | Branching history as inline SVG HTML |
+| `neko://session/{session_id}/network/{network_id}/{state_id}.svg` | Network drawing made by `show_network` |
 | `neko_workflow_prompt` | The operating manual as an MCP prompt |
 
 ## Structured output and errors

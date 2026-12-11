@@ -28,6 +28,7 @@ from mcp_biomodelling_servers.handoff import (
     HandoffProvenance,
     NeKoHandoffExportResult,
     NeKoToMaBoSSHandoffManifest,
+    UserValidation,
     bnet_node_names,
     handoff_artifact,
     verify_handoff_artifact,
@@ -88,6 +89,7 @@ from .guidance import NEKO_AGENT_MANUAL, NEKO_SERVER_INSTRUCTIONS
 from .services.exporting import export_sanitized_bnet
 from .services.nekomata_imports import DeferredAttribute
 from .services.provenance import export_provenance, export_history
+from .services.validation import validation_status, validation_warning
 from .services.network_analysis import (
     edge_degrees as _edge_degrees,
     interaction_records as _interaction_records,
@@ -142,6 +144,14 @@ from .tools.history import (
     network_history_resource,
     set_network_history_limit,
 )
+from .tools.review import (
+    apply_curation,
+    check_interactions,
+    network_image_resource,
+    propose_curation,
+    record_validation,
+    show_network,
+)
 from .utils import (
     clean_for_markdown,
     format_connectivity_guidance,
@@ -171,6 +181,12 @@ __all__ = [
     "NEKO_SERVER_INSTRUCTIONS",
     "analyze_connectivity",
     "analyze_gene_set",
+    "apply_curation",
+    "check_interactions",
+    "network_image_resource",
+    "propose_curation",
+    "record_validation",
+    "show_network",
     "compare_network_states",
     "edit_interactions",
     "list_network_history",
@@ -863,8 +879,19 @@ def export_neko_handoff(
                                     history_payload=sanitizer_result.get("library_history"))
         if curation is not None:
             created_paths.append(Path(curation.path))
+        state_id = _network_history_state_id(network)
+        validation = validation_status(sess, state_id)
+        warning = validation_warning(validation, state_id)
+        user_validation = None
+        if validation.status != "never_validated":
+            user_validation = UserValidation(
+                state_id=validation.validated_state_id,
+                statement=validation.statement,
+                recorded_at=validation.recorded_at,
+            )
         manifest = NeKoToMaBoSSHandoffManifest(
-            schema_version="2.1" if curation else "2.0",
+            schema_version="2.2" if user_validation else "2.1" if curation else "2.0",
+            user_validation=user_validation,
             curation_file=curation,
             source_ancestry=[sess.source_import] if sess.source_import else [],
             source=HandoffProvenance(
@@ -888,7 +915,7 @@ def export_neko_handoff(
                 node_renames=node_renames,
                 duplicate_rules_removed=duplicate_rules_removed,
             ),
-            history_state_id=_network_history_state_id(network),
+            history_state_id=state_id,
             bnet_file=bnet_reference,
         )
         write_handoff_manifest(manifest_path, manifest)
@@ -908,6 +935,7 @@ def export_neko_handoff(
             session_id=sess.session_id,
             manifest_file=manifest_reference,
             manifest=manifest,
+            validation_warning=warning,
         )
     except Exception:
         for path in reversed(created_paths):
@@ -939,6 +967,8 @@ def export_neko_handoff(
         "MaBoSS cannot read NeKo's files, pass the result of "
         "export_handoff_bundle(manifest_path) as handoff_bundle instead."
     )
+    if warning:
+        text += f"\n\nWARNING: {warning} Tell the user."
     return structured_report(text, payload)
 
 
@@ -1631,10 +1661,11 @@ def status(
         database_name=getattr(network, "database_name", None),
         node_count=len(network.nodes),
         interaction_count=edges,
+        validation=validation_status(sess, _network_history_state_id(network)).status,
     )
     text = (
         f"Session {sess.session_id}: "
-        f"nodes={len(network.nodes)} edges={edges}."
+        f"nodes={len(network.nodes)} edges={edges}. Validation: {payload.validation}."
     )
     return structured_report(text, payload)
 

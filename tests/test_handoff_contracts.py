@@ -758,3 +758,20 @@ def test_manifest_io_requires_existing_directory_and_json_input(
     text_path = _write(tmp_path / "handoff.txt", "{}")
     with pytest.raises(ValueError, match=r"\.json suffix"):
         load_handoff_manifest(text_path)
+
+
+def test_neko_user_validation_needs_schema_2_2(tmp_path: Path) -> None:
+    payload = _neko_manifest(tmp_path).model_dump()
+    record = {"state_id": 0, "statement": "validated", "recorded_at": "2026-12-11T10:00:00Z"}
+    for change in (
+        {"user_validation": record},
+        {"schema_version": "2.2", "source_ancestry": []},
+        {"schema_version": "2.0", "source_ancestry": [], "user_validation": record},
+    ):
+        with pytest.raises(ValidationError):
+            NeKoToMaBoSSHandoffManifest.model_validate({**payload, **change})
+    manifest = NeKoToMaBoSSHandoffManifest.model_validate(
+        {**payload, "schema_version": "2.2", "source_ancestry": [], "user_validation": record}
+    )
+    path = write_handoff_manifest(tmp_path / "validated.handoff.json", manifest)
+    assert load_handoff_manifest(path).user_validation.statement == "validated"

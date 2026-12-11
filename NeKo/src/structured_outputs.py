@@ -56,6 +56,7 @@ class NeKoNetworkStatusResult(NeKoScientificResult):
     network_id: str | None = None
     state_id: int | None = None
     database_name: str | None = None
+    validation: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class NeKoNetworkInventoryResult(NeKoScientificResult):

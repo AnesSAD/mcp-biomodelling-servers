@@ -65,6 +65,11 @@ class NeKoSession:
     _retired: bool = field(default=False, init=False, repr=False, compare=False)
     source_import: SourceImport | None = None
     import_history: list[SourceImport] = field(default_factory=list)
+    # Model review: proposals and the user's validation belong to one network.
+    proposals: dict[str, Any] = field(default_factory=dict)
+    validation: dict[str, Any] | None = None
+    lookup_cache: Any = None
+    pubmed_cache: dict[str, dict] = field(default_factory=dict)
 
     def touch(self) -> None:
         with self._operation_lock:
@@ -86,6 +91,8 @@ class NeKoSession:
         """Replace the network and optionally seed its validated edge cache."""
         with self._operation_lock:
             self.source_import = None
+            self.proposals = {}
+            self.validation = None
             self.network = network_obj
             self.network_id = str(uuid.uuid4()) if network_obj is not None else None
             self._edges_cache = edges_df

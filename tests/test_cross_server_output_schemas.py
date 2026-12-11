@@ -68,6 +68,11 @@ EXPECTED_NAMED_OUTPUTS = {
     },
     "NeKo": {
         "edit_interactions": "InteractionEditResult",
+        "show_network": "ShowNetworkResult",
+        "check_interactions": "CheckInteractionsResult",
+        "propose_curation": "ProposeCurationResult",
+        "apply_curation": "ApplyCurationResult",
+        "record_validation": "RecordValidationResult",
         "export_network": "NeKoNetworkExportResult",
         "export_neko_handoff": "NeKoHandoffExportResult",
         "export_biomass_handoff": "NeKoBioMASSHandoffExportResult",
@@ -148,7 +153,7 @@ EXPECTED_NAMED_OUTPUTS = {
 
 EXPECTED_TOOL_COUNTS = {
     "MaBoSS": 28,
-    "NeKo": 35,
+    "NeKo": 40,
     "BioMASS": 22,
     "PhysiCell": 36,
     "PROFILE": 31,

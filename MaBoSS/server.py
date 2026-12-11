@@ -585,6 +585,15 @@ def import_neko_handoff(
         f"  Boolean nodes: {len(stored_nodes)}\n"
         f"  {output_guidance}"
     )
+    validation = loaded_manifest.user_validation
+    if validation is None:
+        text += "\n  User validation: not validated."
+    else:
+        text += (f"\n  User validation: validated by the user at NeKo state "
+                 f"{validation.state_id}: {validation.statement!r}")
+        if validation.state_id != loaded_manifest.history_state_id:
+            text += (f" (the exported state {loaded_manifest.history_state_id} "
+                     "differs from the validated one)")
     try:  # Advisory only: never fail a completed import over the warning.
         warning = workload_warning(candidate_simulation.param, len(stored_nodes))
     except (AttributeError, TypeError):

@@ -480,7 +480,8 @@ def test_neko_prompt_and_resources_publish_exact_contracts() -> None:
     assert resources[0].title == "NeKo agent operations manual"
     assert resources[0].mime_type == "text/markdown"
 
-    assert len(templates) == 2
+    assert len(templates) == 3
+    assert templates[2].mime_type == "image/svg+xml"
     assert str(templates[0].uri_template) == (
         "neko://session/{session_id}/history"
     )
@@ -2146,8 +2147,9 @@ def test_all_neko_tools_publish_safety_annotations() -> None:
         "list_artifact_sessions",
         "status",
     }
-    read_only_open = {"preview_connection_impact"}
+    read_only_open = {"preview_connection_impact", "check_interactions"}
     idempotent_closed = {
+        "show_network",
         "set_default_params",
         "set_default_session",
     }
@@ -2157,8 +2159,10 @@ def test_all_neko_tools_publish_safety_annotations() -> None:
         "export_biomass_handoff",
         "export_neko_handoff",
         "navigate_network_history",
+        "record_validation",
     }
     non_idempotent_open = {
+        "propose_curation",
         "add_nodes",
         "bridge_components",
         "connect_targeted_nodes",
@@ -2173,6 +2177,7 @@ def test_all_neko_tools_publish_safety_annotations() -> None:
     }
     destructive_non_idempotent = {
         "edit_interactions",
+        "apply_curation",
         "remove_gene",
         "remove_interaction",
         "delete_session",

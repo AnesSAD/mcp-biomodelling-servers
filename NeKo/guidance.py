@@ -12,6 +12,10 @@ NEKO_SERVER_INSTRUCTIONS = (
     " Use edit_interactions only for explicitly authorized, cited add/set_effect "
     "changes between existing nodes. Get expected network/state IDs from status. "
     "Editing and history navigation do not approve or export a handoff."
+    " Before a handoff, review the network with the user: show_network, then "
+    "propose_curation for the changes they ask for, report the database "
+    "verdicts, apply_curation, and record_validation with the user's own words. "
+    "Never write a confirmation or validation for the user."
 )
 
 
@@ -42,6 +46,26 @@ NEKO_AGENT_MANUAL = """
 7. **Export:** Use `export_neko_handoff(biological_context=...,
    output_nodes=[...])` for a typed MaBoSS transfer. Use
    `export_network(format='bnet')` only when a standalone BNET is sufficient.
+
+## Reviewing the model with the user
+Do this before the export, whenever a user is there to answer. Resolve bimodal
+and undefined edges first: a change made after the validation makes the export
+warn that the network is no longer the validated one.
+1. `show_network()`: give the user the image and the numbered edge table, and
+   ask what to change.
+2. Optional audit, when the user asks: `check_interactions(existing='all')`.
+3. `propose_curation(changes, expected_network_id, expected_state_id,
+   session_id)`: add or remove edges, change a sign, add, remove or replace
+   nodes. Nothing is applied. Report every verdict: supported, sign_conflict,
+   contested, not_found, unavailable.
+4. For each change in `needs_confirmation`, ask the user. Pass their own words
+   in `apply_curation(confirmations={change: "..."})`; the edge is then recorded
+   as a user assertion not supported by the databases.
+5. For `add_node`, let the user pick the candidate edges
+   (`accepted_suggestions`).
+6. Show the result again, then `record_validation(statement=...)` with the
+   user's own words. The handoff carries it and warns if the network changed
+   afterwards.
 
 ## 2. Tool Categories
 * **Sessions:** `create_session`, `list_sessions`, `set_default_session`, `delete_session`, `status`, `reset_network`

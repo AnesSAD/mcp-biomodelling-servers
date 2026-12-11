@@ -457,10 +457,23 @@ class HandoffManifestBase(StructuredOutputModel):
         return value
 
 
+class UserValidation(StructuredOutputModel):
+    """The user's own statement that one saved NeKo state is acceptable.
+
+    It records what was said; it is not a scientific approval.
+    """
+
+    state_id: int = Field(ge=0, description="NeKo history state the user validated.")
+    statement: NonEmptyString = Field(max_length=2000, description="The user's own words.")
+    recorded_at: AwareDatetime
+
+
 class NeKoToMaBoSSHandoffManifest(HandoffManifestBase):
     """Manifest produced from a NeKo network for conversion by MaBoSS."""
 
+    schema_version: Literal["1.0", "2.0", "2.1", "2.2"] = HANDOFF_SCHEMA_VERSION
     handoff_type: Literal["neko-to-maboss"] = "neko-to-maboss"
+    user_validation: UserValidation | None = Field(default=None, exclude_if=lambda v: v is None)
     history_state_id: int | None = Field(
         default=None,
         ge=0,
@@ -486,8 +499,12 @@ class NeKoToMaBoSSHandoffManifest(HandoffManifestBase):
             raise ValueError(
                 "A NeKo-to-MaBoSS manifest cannot declare upstream lineage."
             )
-        if (self.schema_version == "2.1") != (self.curation_file is not None):
-            raise ValueError("NeKo v2.1 requires curation_file; older versions cannot carry it.")
+        if (self.schema_version == "2.2") != (self.user_validation is not None):
+            raise ValueError("NeKo v2.2 requires user_validation; other versions cannot carry it.")
+        if self.schema_version == "2.1" and self.curation_file is None:
+            raise ValueError("NeKo v2.1 requires curation_file.")
+        if self.schema_version in {"1.0", "2.0"} and self.curation_file is not None:
+            raise ValueError("NeKo versions before 2.1 cannot carry curation_file.")
         if self.curation_file is not None and (
             self.curation_file.role != "neko_history"
             or self.curation_file.server != "NeKo"
@@ -504,6 +521,11 @@ class NeKoHandoffExportResult(StructuredOutputModel):
     session_id: NonEmptyString
     manifest_file: HandoffArtifact
     manifest: NeKoToMaBoSSHandoffManifest
+
+    validation_warning: str | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="Set when the exported state was not the one the user validated.",
+    )
 
     @model_validator(mode="after")
     def validate_export_result(self) -> NeKoHandoffExportResult:
@@ -1328,7 +1350,7 @@ def load_handoff_manifest(
                 envelope = json.loads(raw)
             except ValueError as exc:
                 raise ValueError("Manifest exceeds v1 size limit and is not valid v2 JSON.") from exc
-            if not isinstance(envelope, dict) or envelope.get("schema_version") not in {"2.0", "2.1"}:
+            if not isinstance(envelope, dict) or envelope.get("schema_version") not in {"2.0", "2.1", "2.2"}:
                 raise ValueError("Manifest exceeds v1 size limit.")
         manifest = _HANDOFF_ADAPTER.validate_json(raw)
     except (OSError, UnicodeError, ValueError) as exc:

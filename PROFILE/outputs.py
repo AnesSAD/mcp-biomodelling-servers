@@ -262,6 +262,52 @@ class MutantProfileResult(ProfileLoadResult):
     csv_file: ArtifactFileSummary
 
 
+class RnaGeneCategory(StructuredOutputModel):
+    """How one gene of the model was classified, from the reference's values."""
+
+    gene: str
+    category: Literal["Discarded", "Bimodal", "ZeroInf", "Unimodal"]
+    reason: str | None = Field(description="Why a discarded gene was dropped.")
+    values: int = Field(ge=0, description="Non-missing values the statistics were computed on.")
+    amplitude: float | None = Field(description="Range of the values (max - min).")
+    dropout_rate: float | None = Field(description="Fraction of values equal to 0.")
+    bimodality_index: float | None
+    dip_p_value: float | None
+    excess_kurtosis: float | None
+    density_peak: float | None
+
+
+class RnaProfileEntry(ProfileLoadResult):
+    """One profile built by ``build_rna_profile``, with its validation report."""
+
+    output: Literal["normalized", "binary"]
+    csv_file: ArtifactFileSummary
+
+
+class RnaProfileResult(StructuredOutputModel):
+    """Result of ``build_rna_profile``: gene categories and the profiles built."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    model_revision: str
+    transform: Literal["none", "log2p1"]
+    patient_count: int = Field(ge=0)
+    reference_sample_count: int | None = Field(
+        ge=0, description="Samples of the reference matrix; null when the cohort is its own reference."
+    )
+    matrix_gene_count: int = Field(ge=0, description="Genes of the reference matrix with a value.")
+    range_threshold: float = Field(description="Median range of those genes / 10.")
+    category_counts: dict[str, int] = Field(description="Genes of the model per category.")
+    gene_total: int = Field(ge=0)
+    genes: list[RnaGeneCategory] = Field(max_length=LIST_LIMIT)
+    genes_truncated: bool
+    genes_not_in_matrix: NameList
+    genes_not_in_reference: NameList
+    repeated_genes: NameList = Field(description="Genes on several lines of the matrix: left out.")
+    profiles: list[RnaProfileEntry]
+    warnings: list[str]
+
+
 class ProfileListEntry(ProfileSummary):
     patients_outside_intersection: int = Field(
         ge=0,

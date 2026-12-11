@@ -78,12 +78,13 @@ class MutantProfile:
 # ---------------------------------------------------------------------------
 
 
-def _checked(path: str | Path, label: str) -> Path:
+def _checked(path: str | Path, label: str, *, limit: int | None = None) -> Path:
+    limit = MAX_FILE_BYTES if limit is None else limit
     file = Path(path)
     if not file.is_file():
         raise ValueError(f"{label} {str(path)!r} is not a readable file.")
-    if file.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"{label} is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    if file.stat().st_size > limit:
+        raise ValueError(f"{label} is larger than {limit // (1024 * 1024)} MB.")
     return file
 
 
@@ -415,4 +416,13 @@ def write_profile_csv(profile: Profile, path: Path) -> None:
         handle.write(",".join(['""', *(f'"{node}"' for node in profile.nodes)]) + "\n")
         for patient, row in zip(profile.patients, profile.frame.to_numpy(dtype=float), strict=True):
             quoted = patient.replace('"', '""')
-            handle.write(",".join([f'"{quoted}"', *("NA" if np.isnan(v) else str(int(v)) for v in row)]) + "\n")
+            handle.write(",".join([f'"{quoted}"', *(_csv_number(v) for v in row)]) + "\n")
+
+
+def _csv_number(value: float) -> str:
+    """As R's ``write.csv``: NA, integers without a decimal point, else 15 significant digits."""
+    if np.isnan(value):
+        return "NA"
+    if value == int(value):
+        return str(int(value))
+    return f"{value:.15g}"

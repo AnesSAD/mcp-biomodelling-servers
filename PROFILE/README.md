@@ -64,6 +64,24 @@ repository. OncoKB and the driver list are yours to supply, under their own
 terms; without them only truncating mutations and copy-number changes get a
 value. `sample_id_length=15` is for TCGA barcodes.
 
+## From an RNA expression matrix
+
+`build_rna_profile` classifies each gene of the model over the cohort (discarded,
+bimodal, zero-inflated or unimodal, as the original PROFILE does), then loads a
+normalized profile (values in [0, 1], `<name>_norm`) and a binary one (0, 1 or NA,
+`<name>_bin`):
+
+```
+build_rna_profile(name="rna", expression_path="data_RNA_Seq_v2_expression_median.txt",
+                  transform="log2p1", mapping_path="Fumia_namesToHugo_curated.txt",
+                  symbols_path="HUGO_Entrez.txt")
+```
+
+Give the whole matrix: the classification threshold uses every gene. Use
+`transform="log2p1"` for RNA-seq values (TCGA) and `"none"` for microarrays
+(METABRIC). An optional `reference_path` (e.g. normal tissue) scores the patients
+against the reference's distributions.
+
 ## From a model file to cohort results
 
 The pipeline is: model file, MaBoSS, PROFILE.
@@ -95,7 +113,7 @@ and pass `handoff_bundle` instead of `manifest_path`.
 |---|---|
 | Sessions | `create_session`, `list_sessions`, `list_artifact_sessions`, `set_default_session`, `delete_session` |
 | Model | `load_model`, `import_maboss_handoff`, `inspect_model` |
-| Profiles | `load_profile`, `build_mutant_profile`, `list_profiles`, `inspect_profile`, `preview_personalization` |
+| Profiles | `load_profile`, `build_mutant_profile`, `build_rna_profile`, `list_profiles`, `inspect_profile`, `preview_personalization` |
 | Cohort runs | `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run` |
 | Results | `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results` |
 | Treatments | `screen_treatments`, `get_screen_status`, `cancel_screen`, `resume_screen`, `get_screen_results` |

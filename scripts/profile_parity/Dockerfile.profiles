@@ -3,5 +3,14 @@
 FROM debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
  && apt-get install -y --no-install-recommends r-base-core r-cran-dplyr r-cran-tidyr r-cran-readr \
-      r-cran-tibble r-cran-purrr r-cran-magrittr \
+      r-cran-tibble r-cran-purrr r-cran-magrittr r-cran-mclust r-cran-diptest \
  && rm -rf /var/lib/apt/lists/*
+# moments (kurtosis, RNA classification) is not packaged by Debian: the CRAN
+# release, checked against its SHA-256. It is pure R.
+ARG MOMENTS=moments_0.14.1.tar.gz
+ARG MOMENTS_SHA256=2ed2b84802da132ae0cf826a65de5bfa85042b82e086be844002fe1ce270d864
+RUN Rscript -e "u <- c('https://cran.r-project.org/src/contrib/', 'https://cran.r-project.org/src/contrib/Archive/moments/'); \
+      for (b in u) if (!inherits(try(download.file(paste0(b, '$MOMENTS'), '/tmp/$MOMENTS', quiet = TRUE)), 'try-error')) break" \
+ && echo "$MOMENTS_SHA256  /tmp/$MOMENTS" | sha256sum -c - \
+ && R CMD INSTALL /tmp/$MOMENTS \
+ && rm /tmp/$MOMENTS

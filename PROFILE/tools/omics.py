@@ -1,8 +1,8 @@
-"""Building a mutant profile from mutation and copy-number files (spec 11)."""
+"""Building profiles from omics files (spec 11): mutations and copy number, RNA expression."""
 import logging
 from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.types import CallToolResult
 from pydantic import Field
@@ -20,14 +20,20 @@ from ..app import tool
 from ..contracts import NON_IDEMPOTENT, NonEmptyString, ProfileName
 from ..locking import session_locked
 from ..outputs import (
+    LIST_LIMIT,
     CopyNumberCalls,
     MutantProfileResult,
     MutationAssignment,
     NameList,
+    RnaGeneCategory,
+    RnaProfileEntry,
+    RnaProfileResult,
 )
 from ..services.omics import build_mutant_profile as _build
 from ..services.omics import write_profile_csv
 from ..services.profiles import read_mapping
+from ..services.rna import CATEGORIES, SUFFIXES
+from ..services.rna import build_rna_profiles as _build_rna
 from ..session_manager import ensure_session
 from .profile_report import coverage_line, load_fields
 
@@ -164,4 +170,162 @@ def build_mutant_profile(
         *(f"WARNING: {message}" for message in report.warnings),
         f"\nNEXT STEP: call inspect_profile(name={name!r}) to review patients, or preview_personalization().",
     ]
+    return structured_report("\n".join(lines), report)
+
+
+@tool(title="Build RNA profiles from an expression matrix", annotations=NON_IDEMPOTENT, structured_output=True)
+@session_locked
+def build_rna_profile(
+    name: Annotated[
+        str,
+        Field(
+            pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,58}$",
+            description="Base name: the profiles are '<name>_norm' and '<name>_bin'. Names are not reusable.",
+        ),
+    ],
+    expression_path: Annotated[
+        NonEmptyString,
+        Field(
+            description=(
+                "Expression matrix (cBioPortal data_mrna*.txt or data_RNA_Seq*.txt): tab-separated, Hugo_Symbol, "
+                "optional Entrez_Gene_Id, then one column per sample. Give the whole matrix, not only the "
+                "model's genes: the range threshold is computed over every gene."
+            )
+        ),
+    ],
+    transform: Literal["none", "log2p1"] = Field(
+        default="none",
+        description=(
+            "'log2p1' applies log2(x + 1) to both matrices first, as the original does for RNA-seq (TCGA); "
+            "'none' for values already on a log scale, such as microarrays (METABRIC)."
+        ),
+    ),
+    reference_path: NonEmptyString | None = Field(
+        default=None,
+        description=(
+            "Optional reference matrix in the same format (e.g. normal tissue). Categories, mixtures and "
+            "thresholds are computed on it and the patients are scored against it. Omit to use the cohort itself."
+        ),
+    ),
+    mapping_path: NonEmptyString | None = Field(
+        default=None,
+        description=(
+            "Gene-to-node mapping ('Node<TAB>GENE1,GENE2'). Omit only if the model's node names are gene symbols."
+        ),
+    ),
+    symbols_path: NonEmptyString | None = Field(
+        default=None,
+        description=(
+            "Optional HGNC table (columns Approved Symbol, Entrez Gene ID) used to bring old gene symbols of "
+            "the matrices up to date."
+        ),
+    ),
+    outputs: list[Literal["normalized", "binary"]] = Field(
+        default_factory=lambda: ["normalized", "binary"],
+        min_length=1,
+        max_length=2,
+        description="Profiles to build: 'normalized' (values in [0, 1]) and/or 'binary' (0, 1 or NA).",
+    ),
+    normalized_kind: Literal["rates_basic", "init_cond", "rates_advanced"] = Field(
+        default="rates_basic", description="Kind of the normalized profile."
+    ),
+    binary_kind: Literal["init_cond", "mutants"] = Field(
+        default="init_cond", description="Kind of the binary profile."
+    ),
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session holding the model. Omit to use the active default session."
+    ),
+) -> Annotated[CallToolResult, RnaProfileResult]:
+    """Turn an RNA expression matrix into normalized and/or binary profiles and load them.
+
+    Follows the original PROFILE. Each gene of the model is classified over the
+    cohort (or the reference): Discarded (range under a tenth of the median range
+    of all genes, or over 95% zeros), Bimodal (bimodality index > 1.5, dip test
+    p < 0.05, excess kurtosis < 1), ZeroInf (density peak under that threshold)
+    or Unimodal. Normalized: probability of the high mode (Bimodal), a sigmoid
+    around the median (Unimodal), a clipped linear scale (ZeroInf). Binary: the
+    mixture's confident modes (Bimodal), else values beyond one inter-quartile
+    range from the quartiles; the rest is NA. Genes are then mapped to nodes
+    (mean for normalized, agreement for binary). Each profile is also written
+    as a CSV and is ready for preview_personalization and run_cohort.
+    """
+    sess = ensure_session(session_id)
+    model = sess.require_model()
+    names = [name + SUFFIXES[o] for o in outputs]
+    taken = [n for n in names if n in sess.profiles]
+    if taken:
+        raise ValueError(f"Profile(s) {', '.join(map(repr, taken))} already loaded in this session; choose another name.")
+    result = _build_rna(
+        name,
+        model,
+        expression_path,
+        reference_path=reference_path,
+        transform=transform,
+        mapping=read_mapping(mapping_path) if mapping_path is not None else None,
+        symbols_path=symbols_path,
+        outputs=outputs,
+        normalized_kind=normalized_kind,
+        binary_kind=binary_kind,
+    )
+    artifacts = get_artifact_dir(_SERVER_ROOT, sess.session_id)
+    entries = []
+    for output, profile in result.profiles.items():
+        path = safe_artifact_path(artifacts, f"{profile.name}_{profile.kind}.csv")
+        write_profile_csv(profile, path)
+        sess.add_profile(profile)
+        entries.append(
+            RnaProfileEntry(
+                **load_fields(profile, sess.session_id, model),
+                output=output,
+                csv_file=artifact_file_summary(path, session_id=sess.session_id),
+            )
+        )
+    logger.info("PROFILE RNA profiles built: %s, %d patients", ", ".join(result.profiles), result.patient_count)
+
+    counts = dict.fromkeys(CATEGORIES, 0)
+    for criteria in result.criteria:
+        counts[criteria.category] += 1
+    report = RnaProfileResult(
+        server="PROFILE",
+        session_id=sess.session_id,
+        model_revision=model.revision,
+        transform=result.transform,
+        patient_count=result.patient_count,
+        reference_sample_count=result.reference_sample_count,
+        matrix_gene_count=result.gene_count,
+        range_threshold=result.range_threshold,
+        category_counts=counts,
+        gene_total=len(result.criteria),
+        genes=[
+            RnaGeneCategory(**{k: v for k, v in asdict(c).items() if k != "mixture"})
+            for c in result.criteria[:LIST_LIMIT]
+        ],
+        genes_truncated=len(result.criteria) > LIST_LIMIT,
+        genes_not_in_matrix=NameList.of(result.genes_not_in_matrix),
+        genes_not_in_reference=NameList.of(result.genes_not_in_reference),
+        repeated_genes=NameList.of(result.repeated_genes),
+        profiles=entries,
+        warnings=result.warnings,
+    )
+    source = "the reference matrix" if result.reference_sample_count is not None else "the cohort"
+    lines = [
+        f"RNA profiles from {result.patient_count} patients"
+        + (f" (reference: {result.reference_sample_count} samples)" if result.reference_sample_count else "")
+        + f", transform {result.transform}. Genes of the model classified on {source}: "
+        + ", ".join(f"{n} {c}" for c, n in counts.items())
+        + f" (range threshold {result.range_threshold:.4g} from {result.gene_count} genes).",
+    ]
+    if result.genes_not_in_matrix:
+        lines.append(f"{len(result.genes_not_in_matrix)} gene(s) of the model are not in the matrix.")
+    for entry in entries:
+        lines.append(
+            f"Profile {entry.name!r} ({entry.output}, kind {entry.kind}): {entry.patient_count} patients, "
+            f"{entry.node_count} node columns. {coverage_line(entry.coverage)} CSV: {entry.csv_file.path}"
+        )
+        lines += [f"WARNING [{entry.name}]: {message}" for message in entry.warnings]
+    lines += [f"WARNING: {message}" for message in result.warnings]
+    lines.append(
+        f"\nNEXT STEP: call inspect_profile(name={entries[0].name!r}) to review patients, "
+        "or preview_personalization()."
+    )
     return structured_report("\n".join(lines), report)

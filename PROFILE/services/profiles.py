@@ -275,13 +275,13 @@ def _suggestions(column: str, universe: Sequence[str]) -> list[str]:
 
 
 def _aggregate(
-    raw: pd.DataFrame, kind: str, mapping: GeneMapping, model: LoadedModel
+    raw: pd.DataFrame, agreement: bool, mapping: GeneMapping, model: LoadedModel
 ) -> tuple[pd.DataFrame, MappingReport]:
     """Gene columns -> node columns, with the original ``inverse_mapping`` rules.
 
     A node's value is the mean of its genes present in the CSV (missing values
-    skipped). For binary kinds it is kept only when it is exactly 0 or 1, i.e.
-    all those genes agree; otherwise it is missing.
+    skipped). With ``agreement`` (binary values) it is kept only when it is
+    exactly 0 or 1, i.e. all those genes agree; otherwise it is missing.
     """
     present = set(raw.columns)
     columns: dict[str, pd.Series] = {}
@@ -297,7 +297,7 @@ def _aggregate(
         if len(available) < len(genes):
             with_missing.append(node)
         value = raw[available].mean(axis=1, skipna=True)
-        if kind in BINARY_KINDS:
+        if agreement:
             value = value.where((value == 0) | (value == 1))
         columns[node] = value
     ordered = [n for n in model.nodes if n in columns]
@@ -329,10 +329,18 @@ def build_profile(
     table: RawTable,
     model: LoadedModel,
     mapping: GeneMapping | None = None,
+    *,
+    aggregation: str | None = None,
 ) -> Profile:
-    """Validate ``table`` against ``model`` and express it on the model's nodes."""
+    """Validate ``table`` against ``model`` and express it on the model's nodes.
+
+    With a mapping, genes are aggregated by ``aggregation``: ``"agreement"``
+    (binary values) or ``"mean"``. By default, ``"agreement"`` for binary kinds.
+    """
     if kind not in PROFILE_KINDS:
         raise ValueError(f"Unknown profile kind {kind!r}. Use one of: {', '.join(PROFILE_KINDS)}.")
+    if aggregation not in (None, "mean", "agreement"):
+        raise ValueError(f"Unknown aggregation {aggregation!r}: use 'mean' or 'agreement'.")
     raw = pd.DataFrame(table.values, index=table.patients, columns=table.columns)
     warnings: list[str] = []
     mapping_report: MappingReport | None = None
@@ -347,9 +355,9 @@ def build_profile(
     else:
         genes = mapping.genes
         unknown = [c for c in raw.columns if c not in genes]
-        frame, mapping_report = _aggregate(raw, kind, mapping, model)
+        aggregation = aggregation or ("agreement" if kind in BINARY_KINDS else "mean")
+        frame, mapping_report = _aggregate(raw, aggregation == "agreement", mapping, model)
         universe = sorted(genes)
-        aggregation = "agreement" if kind in BINARY_KINDS else "mean"
         direct = [c for c in unknown if c in model.nodes]
         if direct:
             warnings.append(

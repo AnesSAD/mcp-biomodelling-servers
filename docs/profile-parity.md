@@ -181,7 +181,7 @@ Unlike the simulation results, the published profile files match today's code.
 - **The symbol table matters.** The TCGA copy-number file lists the model gene
   `VEGFD` under its old name `FIGF`. Without `symbols_path` its calls are lost.
 - **Not covered:** METABRIC copy number, because the external download the
-  original points to no longer works. RNA and protein profiles are not ported.
+  original points to no longer works. Protein profiles are not ported.
 - **One extension,** without an original to compare with: `HGVSp_Short` is read
   when a file has no `MA:protein.change` column.
 
@@ -195,10 +195,68 @@ python scripts/profile_parity/compare_profiles.py WORKDIR
 `tests/test_profile_omics.py` runs without Docker on invented inputs covering one
 rule each, with expected tables produced by the original code.
 
+## RNA profiles from an expression matrix
+
+`build_rna_profile` ports the RNA code of the same notebooks (`compute_criteria`,
+`normalize_exp`, `binarize_exp`). The original repository ships no tumour RNA
+(its METABRIC and TCGA expression files are empty placeholders); its only real
+RNA data is the TCGA normal-tissue matrix (113 samples, 20,440 genes). The
+original functions were run unchanged on it in R 4.2.2 (mclust 6.0.0, diptest
+0.76-0, moments 0.14.1), in a container without network, and compared gene by
+gene with ours, with `log2(x + 1)` as in the TCGA notebook:
+
+| Case | Genes | Category differs | Max \|difference\|, bimodality index | Normalized values (max \|difference\|) | Binary values differ |
+|---|---:|---:|---:|---:|---:|
+| The matrix, its own reference | 20,440 | 0 | 6e-13 | 2,155,328 (1e-14) | 0 of 171,753 |
+| Odd samples against even samples as reference | 20,440 | 0 | 3e-13 | 1,078,448 (2e-14) | 0 of 91,413 |
+
+The R categories were 17,122 unimodal, 1,964 zero-inflated, 1,196 discarded
+and 158 bimodal genes (first case). The dip test, kurtosis and density peak
+agree to 1e-13. Genes on several lines of a matrix (the original keeps them as
+`SYMBOL-ENTREZ`) are left out of the profiles but count in the range threshold,
+as in the original.
+
+- **Mixture fitting matters.** `Mclust` starts univariate data from a split at
+  the median (`qclass`), and after EM it replaces the parameters by one more
+  M-step only when the proportions differ from the mean posteriors by more than
+  √ε. Without that M-step, 2 of the 20,440 genes, whose bimodality index is
+  within 0.001 of the 1.5 cut-off, changed category; with it on every gene, the
+  categories agreed but the index still differed by up to 0.004 on slowly
+  converging genes. Only the conditional step matches.
+- **Statistics of discarded genes** are not computed (the original computes and
+  then ignores them); this changes no value.
+
+### Against the published METABRIC profiles
+
+An extra check, with data that is not the original's: the public cBioPortal
+matrix `brca_metabric/data_mrna_illumina_microarray.txt` (datahub commit
+`86690e1`, 1,980 samples), restricted to the 1,904 patients of the published
+`Fumia_META_RNA_norm.csv` and `Fumia_META_RNA.csv`. All 113 model genes are
+unimodal. On the 60 nodes mapped to one gene, 57 have the same data as in 2018
+(Spearman correlation of the raw values with the published values: 1.000): there,
+the 108,528 normalized values agree to 6e-9 (the published file's rounding) and
+the binary values are identical (6,228 of 6,228, no difference in which are
+missing). The 3 others (`Caspase9`, `p21`, `VHL`) have other measurements today
+(correlations 0.35, 0.32 and 0.003), and so do some genes of multi-gene nodes;
+`FADD`, `IKK` and `eEF2K` have a value only in today's matrix. Reading the
+689 MB matrix takes about 7 seconds.
+
+To reproduce (Docker and network access for the first command; the METABRIC
+matrix is downloaded separately, 689 MB):
+
+```bash
+python scripts/profile_parity/generate_profile_reference.py WORKDIR --rna-only
+python scripts/profile_parity/compare_rna.py WORKDIR [--metabric data_mrna_illumina_microarray.txt]
+```
+
+`tests/test_profile_rna.py` runs without Docker on invented inputs (one gene
+per rule), against tables produced by the original functions, to 1e-12.
+
 ## Limits
 
 - One model. Zanudo, Cohen and Montagud2021 were not compared.
 - 20 patients against the original script.
-- Parity covers profile building from mutations and copy number,
-  personalization and simulation. Treatment screening has no counterpart in this
+- Parity covers profile building from mutations, copy number and RNA,
+  personalization and simulation. RNA parity uses normal tissue (the original's
+  tumour RNA is not shipped) and a newer METABRIC release. Treatment screening has no counterpart in this
   comparison.

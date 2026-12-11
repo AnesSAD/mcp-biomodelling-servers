@@ -8,7 +8,8 @@ PROFILE_SERVER_INSTRUCTIONS = (
     "CSV with `load_profile` (a name and a kind) and read its validation report "
     "(dropped columns, columns without effect, patient coverage) before using it. "
     "When the user has mutation and copy-number files instead of a profile, "
-    "`build_mutant_profile` makes the `mutants` profile from them. Then "
+    "`build_mutant_profile` makes the `mutants` profile from them, and from an RNA "
+    "expression matrix `build_rna_profile` makes a normalized and a binary profile. Then "
     "check a patient's personalization with `preview_personalization` (it lists "
     "every change; nothing is simulated). Simulate the cohort with `run_cohort` (output nodes are "
     "required; it runs in the background, follow it with `get_cohort_status`), then read "
@@ -45,7 +46,8 @@ sysbio-curie/PROFILE (Béal et al. 2018).
    with `offset`/`limit` and an optional `kind` filter.
 5. **Load profiles:** `load_profile(name, kind, csv_path=... | csv_text=...)`, one
    call per file; read the validation report (section 3). From mutation and
-   copy-number files, use `build_mutant_profile` instead (section 3).
+   copy-number files, use `build_mutant_profile` instead; from an RNA expression
+   matrix, `build_rna_profile` (section 3).
 6. **Review them:** `list_profiles()` for kinds, hashes and patient overlap;
    `inspect_profile(name)` for per-patient coverage, or
    `inspect_profile(name, patients=[...])` for values.
@@ -151,6 +153,40 @@ from paths only. The rules are those of the original PROFILE:
   gene listed under an old name is otherwise missed.
 * Read the report: records per rule, conflicts, patients left out, and the same
   validation as `load_profile`. The profile is also written as a CSV.
+
+### Building RNA profiles from an expression matrix
+`build_rna_profile(name, expression_path=..., transform=..., mapping_path=...)`
+reads a cBioPortal expression matrix (genes x samples) and loads up to two
+profiles: `<name>_norm`, values in [0, 1] (kind `rates_basic` by default), and
+`<name>_bin`, 0/1/NA (kind `init_cond` by default). The rules are those of the
+original PROFILE. Each gene of the model is classified over the cohort:
+
+1. **Discarded**: range below a tenth of the median range of all genes of the
+   matrix, or over 95% zeros. No value.
+2. **Bimodal**: bimodality index > 1.5, dip test p < 0.05 and excess kurtosis
+   < 1. Normalized: probability of the high mode of a two-Gaussian mixture;
+   binary: the values the mixture assigns confidently.
+3. **ZeroInf**: density peak below that threshold. Normalized: linear between
+   the 1% and 99% quantiles, clipped.
+4. **Unimodal**: the rest. Normalized: sigmoid around the median (slope from the
+   MAD).
+   For ZeroInf and Unimodal genes, binary values are only the outliers: 1 above
+   Q3 + IQR, 0 below Q1 - IQR; most patients are NA.
+
+* **Give the whole matrix**, not only the model's genes: the threshold is
+  computed over every gene.
+* `transform='log2p1'` for raw RNA-seq counts or RSEM values (TCGA);
+  `'none'` for microarrays or data already on a log scale (METABRIC). Ask the
+  user if unsure.
+* `reference_path` (optional, e.g. normal tissue): categories and thresholds come
+  from it and patients are scored against it.
+* Genes are mapped to nodes as in the original: the mean for normalized values,
+  agreement of all genes for binary values.
+* Read the report: the category of each gene of the model (and why discarded
+  genes were dropped), genes missing from the matrix, then each profile's
+  validation. Typical use: the normalized profile as `rates_basic` (with
+  `rate_factor` 100, the papers' value); the binary one as `init_cond`, or
+  `mutants` to lock nodes.
 
 ## 4. Personalization
 Each patient's model is the generic model plus the changes below, applied in this
@@ -311,7 +347,8 @@ want, for one patient, several, or a whole cohort.
 * **Sessions:** `create_session`, `list_sessions`, `list_artifact_sessions`,
   `set_default_session`, `delete_session`
 * **Model:** `load_model`, `import_maboss_handoff`, `inspect_model`
-* **Profiles:** `load_profile`, `build_mutant_profile`, `list_profiles`, `inspect_profile`
+* **Profiles:** `load_profile`, `build_mutant_profile`, `build_rna_profile`, `list_profiles`,
+  `inspect_profile`
 * **Personalization:** `preview_personalization`
 * **Cohort:** `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run`
 * **Results:** `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results`

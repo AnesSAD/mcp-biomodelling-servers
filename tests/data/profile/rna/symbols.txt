@@ -1,0 +1,2 @@
+HGNC ID	Approved Symbol	Entrez Gene ID
+HGNC:0001	NEWNAME	9009

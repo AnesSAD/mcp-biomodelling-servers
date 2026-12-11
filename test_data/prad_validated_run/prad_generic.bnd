@@ -1,0 +1,118 @@
+// MCP_READOUTS_V1 {"definitions": {"Apoptosis": {"explanation": "Plan validated by the user: Apoptosis = CASP3", "origin": "readout", "rule": "CASP3"}, "Proliferation": {"explanation": "Plan validated by the user: Proliferation = MYC AND E2F1", "origin": "readout", "rule": "MYC & E2F1"}}, "source_model_revision": "728d9c1436fa6ce1ec86cfb6874fef2f323131b1ce6a8fb99f20b7d2c8e625d0"}
+Node PTEN {
+
+	logic = ((TP53) AND NOT (AKT1));
+	rate_up = @logic ? $u_PTEN : 0.0;
+	rate_down = @logic ? 0.0 : $d_PTEN;
+}
+Node MDM2 {
+
+	logic = ((AKT1 OR CASP3));
+	rate_up = @logic ? $u_MDM2 : 0.0;
+	rate_down = @logic ? 0.0 : $d_MDM2;
+}
+
+Node AR {
+
+	logic = NOT ((PTEN OR MDM2));
+	rate_up = @logic ? $u_AR : 0.0;
+	rate_down = @logic ? 0.0 : $d_AR;
+}
+
+Node TP53 {
+
+	logic = ((E2F1) AND NOT (MDM2));
+	rate_up = @logic ? $u_TP53 : 0.0;
+	rate_down = @logic ? 0.0 : $d_TP53;
+}
+
+Node EGFR {
+
+	logic = (((AR OR TP53)) AND NOT (PTEN));
+	rate_up = @logic ? $u_EGFR : 0.0;
+	rate_down = @logic ? 0.0 : $d_EGFR;
+}
+
+Node AKT1 {
+
+	logic = ((PIK3CA) AND NOT (CASP3));
+	rate_up = @logic ? $u_AKT1 : 0.0;
+	rate_down = @logic ? 0.0 : $d_AKT1;
+}
+
+Node PIK3CA {
+
+	logic = ((EGFR) AND NOT (PTEN));
+	rate_up = @logic ? $u_PIK3CA : 0.0;
+	rate_down = @logic ? 0.0 : $d_PIK3CA;
+}
+
+Node CASP3 {
+
+	logic = ((CASP9 OR E2F1));
+	rate_up = @logic ? $u_CASP3 : 0.0;
+	rate_down = @logic ? 0.0 : $d_CASP3;
+}
+
+Node E2F1 {
+
+	logic = (((EGFR OR (PTEN OR MDM2))) AND NOT ((RB1 OR CDKN1A)));
+	rate_up = @logic ? $u_E2F1 : 0.0;
+	rate_down = @logic ? 0.0 : $d_E2F1;
+}
+
+Node BCL2 {
+
+	logic = NOT ((TP53 OR CASP3));
+	rate_up = @logic ? $u_BCL2 : 0.0;
+	rate_down = @logic ? 0.0 : $d_BCL2;
+}
+
+Node BAX {
+
+	logic = ((TP53) AND NOT ((AKT1 OR BCL2)));
+	rate_up = @logic ? $u_BAX : 0.0;
+	rate_down = @logic ? 0.0 : $d_BAX;
+}
+
+Node CASP9 {
+
+	logic = ((E2F1) AND NOT (AKT1));
+	rate_up = @logic ? $u_CASP9 : 0.0;
+	rate_down = @logic ? 0.0 : $d_CASP9;
+}
+
+Node RB1 {
+
+	logic = (((TP53 OR CDKN1A)) AND NOT ((MDM2 OR CASP3)));
+	rate_up = @logic ? $u_RB1 : 0.0;
+	rate_down = @logic ? 0.0 : $d_RB1;
+}
+
+Node MYC {
+
+	logic = (((BCL2 OR E2F1)) AND NOT (RB1));
+	rate_up = @logic ? $u_MYC : 0.0;
+	rate_down = @logic ? 0.0 : $d_MYC;
+}
+
+Node CDKN1A {
+
+	logic = (((AR OR (TP53 OR CASP3))) AND NOT ((AKT1 OR (MDM2 OR MYC))));
+	rate_up = @logic ? $u_CDKN1A : 0.0;
+	rate_down = @logic ? 0.0 : $d_CDKN1A;
+}
+
+Node Apoptosis {
+
+	logic = CASP3;
+	rate_up = @logic ? $u_Apoptosis : 0.0;
+	rate_down = @logic ? 0.0 : $d_Apoptosis;
+}
+
+Node Proliferation {
+
+	logic = MYC & E2F1;
+	rate_up = @logic ? $u_Proliferation : 0.0;
+	rate_down = @logic ? 0.0 : $d_Proliferation;
+}

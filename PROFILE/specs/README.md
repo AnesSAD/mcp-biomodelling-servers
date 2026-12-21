@@ -33,6 +33,7 @@ further development, and was only tested against a stub configuration.
 | 09 | [Packaging and integration](09-packaging-and-integration.md) | Accepted |
 | 10 | [Validation and tests](10-validation-and-tests.md) | Accepted |
 | 11 | [Profile generation](11-profile-generation.md) | Mutations and CNA done; RNA done; proteins future |
+| 12 | [Interpretation rules and the workbench](12-interactive-tool.md) | Accepted; not implemented |
 
 ## Spec format
 
@@ -53,8 +54,9 @@ Every spec has the same sections:
    recorded as **Decided: …**, and the status becomes `Accepted`.
 3. When a decision changes an earlier spec, that spec goes back to `In review`.
    Spec 07 depends on 01–06, spec 09 on 07–08, and spec 10 on all of them.
-4. Once 00–10 are accepted, a separate development plan is written. Spec 11
-   describes future work and does not block development.
+4. Once 00–10 are accepted, a separate development plan is written. Specs 11
+   and 12 describe work after V1 and do not block development; spec 12 builds on
+   spec 11's `build_mutant_profile` without changing it.
 
 ## References
 

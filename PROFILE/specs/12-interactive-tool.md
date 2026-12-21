@@ -1,0 +1,437 @@
+# 12 — Interpretation rules and the workbench
+
+Status: Accepted (2026-12-21)
+
+## Purpose
+
+Defines a layer on top of the PROFILE server that makes the **mutation
+interpretation step** explicit, editable and traceable, and gives it an
+interactive window.
+
+Specs 01–11 take profiles as given: a profile CSV arrives with its 0/1 calls
+already made, or `build_mutant_profile` (spec 11) makes them with a fixed,
+hard-coded procedure. Neither lets a user see *why* a node was called 0, nor
+change the reasoning and compare the consequences. This spec adds:
+
+- **interpretation rules**: an editable, versioned set of conditions that turn
+  raw variants into node calls, in two tiers;
+- a **rules engine** that applies them and records, for every call, the variant
+  and the rule behind it;
+- a **workbench**: a local window showing the network graph, the rules, a
+  preview of their impact, the simulated results painted on the graph, and the
+  history of runs;
+- **MCP tools** so an agent can take part in the same session.
+
+## Background
+
+### Where the interpretation step sits
+
+The original PROFILE pipeline has two steps (spec 00). Step 1 turns raw omics
+into per-patient tables on the model's nodes; step 2 personalizes and simulates.
+V1 of this server implements step 2, and spec 11 ported the mutation and CNA
+part of step 1 as `build_mutant_profile`.
+
+That port is faithful to the original notebooks
+(`Scripts/Profiles/Fumia_*_profiles.Rmd`, commit `87db279`), and faithfully
+inherits their rigidity. In `PROFILE/services/omics.py` the procedure is fixed
+in code:
+
+1. a truncating variant (`Nonsense_Mutation`, `Frame_Shift_Del`,
+   `Frame_Shift_Ins`, `Splice_Site`, `Translation_Start_Site`) gives 0;
+2. an OncoKB entry whose mutation effect contains `Gain` gives 1 or `Loss`
+   gives 0, overriding the above;
+3. a SIFT-deleterious or PolyPhen-damaging variant in a gene listed as an
+   oncogene gives 1, or as a tumour suppressor gives 0, for variants no earlier
+   step touched.
+
+`MutationCounts` reports how many calls each step produced, but not *which*
+call came from where. Nothing can be switched off, reordered or added, and the
+reasoning cannot be inspected per patient and gene.
+
+### Why it matters
+
+Experience on a BRAF melanoma/CRC cohort (Béal et al., *PLoS Comput Biol* 2021)
+showed the simulation half of this server reproduces published results when fed
+the authors' profiles — a mean absolute difference of about 0.005, the size of
+the sampling noise. The divergence from the paper came from the interpretation
+step alone: additional rules (truncating, PolyPhen) added 84 calls on the
+authors' nodes, plus calls on 13 nodes the authors never constrain.
+
+In other words, the step that is currently least visible is the step that moves
+the results most. That data is not in this repository and this spec does not
+depend on it; the episode is recorded here as the motivation.
+
+### What already exists and is reused
+
+| Piece | Where | Reused how |
+|---|---|---|
+| Model loading, node kinds, regulators | `services/model.py`, spec 01 | Unchanged; the graph is drawn from it |
+| NeKo → MaBoSS → PROFILE model path | `import_maboss_handoff`, spec 08 | The generic model may arrive this way |
+| Profile parsing, validation, gene→node aggregation | `services/profiles.py`, spec 02 | Unchanged; the engine produces a `Profile` through `build_profile` |
+| OncoKB, driver and symbol table readers | `services/omics.py` | `read_oncokb`, `read_drivers`, `read_symbols` reused as-is |
+| The faithful port | `build_mutant_profile` | Left untouched (decision 6) |
+| Personalization, cohort runs, screening | specs 03–06 | Called as Python, not over MCP |
+| One background job per session | `session_manager.py` | A workbench run is such a job |
+
+## Proposal
+
+### 1. Pipeline
+
+```
+NeKo network ──► MaBoSS handoff ──┐
+                                  ├─► generic model ─┐
+model files (.bnd/.cfg, .bnet) ───┘                  │
+                                                     ▼
+raw variants (MAF) ─┐                        ┌── Tier 1: what OncoKB asserts
+copy number (GISTIC)─┼─► rules engine ◄──────┤
+                    │                        └── Tier 2: the user's rules
+                    │                                     ▲
+                    │                        proposed in plain language,
+                    │                        stored as fields, accepted by the user
+                    ▼
+        gene calls (+ provenance) ─► node calls ─► mutants profile
+                                                         │
+                               RNA profile ──────────────┤
+                                                         ▼
+                                     personalization ─► cohort run ─► results
+                                                         │
+                                                         ▼
+                                     graph + table + run history (workspace)
+```
+
+The tool is **generic**: any MaBoSS model, any cohort, patients throughout. No
+model, gene set, treatment or readout is hard-coded.
+
+### 2. Vocabulary
+
+Added to spec 00's glossary:
+
+| Term | Meaning |
+|---|---|
+| **Interpretation rule** | A condition on variants plus the value it sets (0 or 1). Distinct from a *logical rule*, which is the model's own logic and is never edited here. |
+| **Call** | One 0/1 value an interpretation rule produces for one patient and one gene, before aggregation to a node. |
+| **Tier 1** | Calls that OncoKB asserts, from mutations and from copy number. Read-only, wins conflicts, may be absent. |
+| **Tier 2** | The user's rules. They fill Tier 1's blanks only. |
+| **Workspace** | The folder holding `rules.yaml`, input checksums and run history. One session may have it open at a time. |
+| **Workbench** | The local window onto a workspace. |
+| **Exploratory run** | A run whose rules changed after an outcome comparison was read. The label is permanent. |
+
+### 3. Rules
+
+**RU-1 Shape.** A rule has: an id, a name, a tier, an on/off switch, an author
+(user or agent), a status (`pending` or `active`), the plain-language request it
+came from, and a condition expressed as fields:
+
+| Field | Values | Blank means |
+|---|---|---|
+| Genes | a list of HUGO symbols | any gene of the model |
+| Variant classes | a list, e.g. `Nonsense_Mutation` | any class |
+| Protein change | an exact change, e.g. `V600E` | any change |
+| Prediction | `SIFT:deleterious`, `PolyPhen:damaging` | any prediction |
+| Driver role | `oncogene`, `tumour_suppressor` (from a 20/20+ table) | any role |
+| **Sets the gene to** | `0` or `1` | — (required) |
+
+Every filled field must match. Disjunction is expressed by writing several
+rules. There is no expression language and no user-supplied code.
+
+**RU-2 Plain language in, fields stored.** The user describes a rule in natural
+language to an agent; the agent proposes the filled fields; the workbench shows
+both the sentence and the fields; the user accepts. The engine only ever
+executes fields, so a saved run replays without re-consulting a model.
+
+**RU-3 Refusal over approximation.** When the fields cannot express the
+request, the agent says which part it cannot express and offers the nearest
+expressible rule. Splitting one request into several rules is allowed, each
+shown to the user.
+
+**RU-4 Tier 1 is OncoKB.** With an OncoKB annotated-variants table supplied,
+Tier 1 calls are produced by matching, in order:
+
+1. the exact protein change (`BRAF_V600E`), as `read_oncokb` already keys them;
+2. the general entry `Truncating Mutations`, for a variant in `TRUNCATING`;
+3. the general entry `Oncogenic Mutations`, for any non-silent variant;
+4. for copy number, the entries `Amplification` (GISTIC +2) and `Deletion`
+   (GISTIC −2).
+
+`Gain` in the mutation effect gives 1, `Loss` gives 0; an entry with neither
+gives no call. The general entries are a correction: the current exact-match
+key can never match them, so Tier 1 would otherwise cover less than it appears
+to. The preview reports exact and general matches separately.
+
+**RU-5 Tier 1 may be absent.** The OncoKB table needs a registered download and
+is not shipped. Without it the workbench runs with Tier 1 empty, says so, and
+marks every run "no curated base".
+
+**RU-6 Conflicts.** Tier 1 always wins; Tier 2 fills its blanks only. Within
+Tier 2, 0 beats 1, as `build_mutant_profile` already does when several variants
+hit one gene. The policy is not configurable in V1. Every conflict is listed in
+the workbench.
+
+**RU-7 Ready-made rules.** The two non-OncoKB steps of the current procedure
+ship as Tier 2 rules, switched **off** by default: *truncating variants give 0*,
+and *predicted-damaging variants in driver genes give 1 (oncogene) or 0
+(suppressor)*. A GISTIC ±2 call on a gene OncoKB does not list also ships as a
+Tier 2 rule, off by default. Switching all of them on reproduces
+`build_mutant_profile` exactly (AC-1).
+
+**RU-8 Storage.** Rules live in `rules.yaml` in the workspace, human-readable
+and versionable. A rule added to the file outside the workbench loads as
+`pending`.
+
+**RU-9 Preview.** Before any run, the preview reports, against the current
+active set: patients and genes each rule changes, the resulting node changes,
+and — separately — **nodes that stay NA** because the genes mapped to them
+disagree. This last count is required: agreement-based aggregation
+(`BINARY_KINDS` in `services/profiles.py`) is where a correct rule most often
+appears to do nothing.
+
+**RU-10 No manual overrides.** V1 has no per-patient, per-node override. Rules
+only.
+
+**RU-11 Mutations and RNA.** Only mutation and copy-number interpretation is
+editable. An RNA profile is loaded as today; its settings are recorded with
+each run but not editable in the workbench.
+
+### 4. Provenance
+
+**PR-1 Two levels.** For a selected patient, every node shows: the genes mapped
+to it, each gene's call with the variant and the rule that produced it, the
+tier, and the node value with the reason it is 0, 1 or NA.
+
+**PR-2 Unreachable nodes.** Nodes that are not genes and carry no mapping —
+complexes and phenotypes, common in NeKo-built models — are reported as
+unmappable, so the user can see which nodes no rule can ever reach. The gene
+mapping stays optional: a node whose name is a gene symbol maps to itself.
+
+**PR-3 The faithful port stays.** `build_mutant_profile` keeps its behaviour
+and its counts. The engine is new code beside it, sharing the table readers.
+
+### 5. Graph and results
+
+**GR-1** The graph is drawn from the loaded model: nodes and edges, with edge
+sign taken from the logical rules via `services/regulation.py`.
+
+**GR-2** Input nodes, constant nodes, multi-level nodes (`_b1`/`_b2`) and
+output nodes are distinguished, using the kinds spec 01 already derives.
+
+**GR-3** Clicking a node shows its logical rule, its mapped genes, and the
+selected patient's provenance (PR-1).
+
+**GR-4** After a run, nodes are coloured by mean activity. The view shows the
+untreated state, the treated state, or the difference.
+
+**GR-5** The cohort table lists, per patient: the constraints used with their
+tier, the untreated and treated values of each output node, and the ratio.
+
+**GR-6 Readout.** The user chooses the output nodes and one primary node per
+project. Raw untreated and treated values are always shown. The ratio is
+reported as undefined when the untreated value falls below a stated minimum,
+rather than printed as a large or meaningless number.
+
+**GR-7 Treatment.** One treatment per run: inhibition or activation of one or
+more nodes, chosen by the user. Comparing many candidate treatments remains
+`screen_treatments` (spec 06).
+
+**GR-8 Outcome comparison.** Clinical or group comparison uses the existing
+`compare_groups` (spec 05). No sensitivity or outcome data ever feeds the rules
+automatically.
+
+### 6. Runs, history and reproducibility
+
+**RN-1 Workspace.** Rules, input checksums, run records and saved profiles live
+in a workspace folder the user names. One session holds it open at a time;
+nothing leaves the machine.
+
+**RN-2 Record.** A run records: the full active rule set, the model revision,
+the checksum of every input file (mutations, copy number, OncoKB, drivers,
+symbols, RNA), the simulation settings, the seed, the treatment, the output
+nodes, the timestamp, and whether the user or the agent started it. Sessions
+are in memory only (`session_manager.py`), so the workspace, not the session,
+is what survives a restart.
+
+**RN-3 Replay.** Any recorded run can be re-executed from its record and must
+reproduce its results within the sampling noise.
+
+**RN-4 Comparison.** Two runs can be compared: which rules differ, which calls
+differ, and the change per patient. Differences below the noise threshold are
+greyed out.
+
+**RN-5 Noise threshold.** The threshold is **measured, not assumed**: the same
+rule set is run twice under different seeds and the observed spread sets it.
+Until measured it is shown as provisional. The 0.014 of the draft was never
+derived and is not adopted.
+
+**RN-6 Exploratory marking.** Once an outcome comparison has been read in a
+workspace, any later rule change marks subsequent runs `exploratory`, in the
+record and in exports. The label cannot be removed. There is no gate hiding the
+data and no mandatory freeze: the audit trail replaces the ceremony.
+
+**RN-7 Background.** A run is a background job with progress, one per session,
+as `_admit` in `session_manager.py` already enforces.
+
+**RN-8 Threshold choices are part of the rule set.** Any cutoff used to label a
+patient (for example sensitive vs resistant) is recorded with the rules, not
+chosen after the ratios are seen.
+
+### 7. The workbench and packaging
+
+**WB-1 One package.** The engine, the window and the MCP tools ship inside the
+existing package. No separate service to deploy, and installation stays the
+plugin/`uvx` install the other servers use.
+
+**WB-2 Optional extra.** The web dependencies install as an extra
+(`mcp-biomodelling-servers[workbench]`). The five servers share one dependency
+list, so FastAPI and uvicorn must not become core dependencies. `open_workbench`
+reports the install command when they are absent. MaBoSS needs nothing extra:
+simulation uses the bundled `cmaboss`.
+
+**WB-3 On demand.** `open_workbench` starts a local server in the same process
+if it is not already running, on a free port, and opens the browser itself. The
+window is static files plus a small JSON API.
+
+**WB-4 Shared state.** The window and the MCP tools use the same session and
+the same workspace in the same process. A rule added in the window is visible
+to the agent; a rule the agent proposes appears as `pending` in the window.
+
+**WB-5 Acceptance is the user's.** Accepting a rule exists only in the window,
+behind a token minted per launch and never given to the agent, which is why
+`open_workbench` opens the browser rather than returning a link carrying the
+token. There is no `accept_rule` MCP tool. This is a guard against an agent
+acting without the user, not a security boundary: an agent with shell access
+could edit `rules.yaml` — and such edits load as `pending` (RU-8).
+
+**WB-6 Remote use.** A `localhost` window only works when the server and the
+browser are on the same machine. V1 is single-user and local: no
+authentication, no hosted service, no remote API. Displaying the window inside
+a chat client is a bonus where supported, never relied on.
+
+### 8. MCP surface
+
+Following spec 07's conventions (`domain_tool`, bounded tables, structured
+outputs):
+
+| Tool | Does |
+|---|---|
+| `open_workbench` | Start the window and open it; return the port, or the install command if the extra is missing |
+| `list_rules` | The active and pending rules, with tier, author and status |
+| `propose_rule` | Create a rule with status `pending`, from fields plus the originating sentence |
+| `preview_rules` | The impact report of RU-9, with nothing simulated |
+| `run_workbench` | Start a run on the active rules; returns a run id |
+| `get_run` | A run's record and results |
+| `compare_runs` | The comparison of RN-4 |
+| `get_patient_calls` | One patient's provenance, gene and node level (PR-1) |
+
+Every run the agent starts is recorded as agent-started. The surface works with
+any MCP client, including ones that cannot display interactive UIs.
+
+## Decisions
+
+Numbered as settled with the user on 2026-12-21. The draft's open questions
+OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
+
+1. **Generality.** **Decided:** generic. Any MaBoSS model, any cohort, patients
+   not cell lines. The BRAF framing of the draft is dropped; it survives only as
+   the motivation recorded in Background. (Draft OQ-1, OQ-9.)
+2. **Placement.** **Decided:** inside the PROFILE server, calling its services
+   as Python. Not a sixth server and not over MCP, which would duplicate
+   session, profile and cohort state. (Draft OQ-4.)
+3. **Window.** **Decided:** a local web page from the same process. Jupyter is
+   dropped: a notebook runs in its own process and cannot share a live session
+   as WB-4 requires. The draft's M1 and M5 go with it.
+4. **Naming.** **Decided:** *interpretation rule* for mutation → call,
+   *logical rule* for the model's own logic, *call* for the 0/1 value,
+   *workbench* for the window, *workspace* for its folder.
+5. **Tier 1 source.** **Decided:** OncoKB, for mutations and copy number alike.
+   OncoKB annotates genes rather than models, so it is the one curated base that
+   stays generic. General entries are matched as well as exact changes (RU-4).
+   Tier 1 may be absent (RU-5). The earlier proposal to freeze a published
+   authors' profile as the base is rejected: it only works for a cohort that has
+   one. (Draft OQ-3.)
+6. **The faithful port.** **Decided:** `build_mutant_profile` is unchanged. Its
+   two non-OncoKB steps ship as Tier 2 rules, off by default. (RU-7, PR-3.)
+7. **Rule language.** **Decided:** plain language in, fields stored. No
+   expression language, no user-supplied code, refusal over approximation.
+   Reason: a saved run must replay from stored fields, never by re-interpreting
+   a sentence with a model whose answer may differ. (RU-1 to RU-3.)
+8. **Conflicts.** **Decided:** Tier 1 wins, Tier 2 fills blanks, 0 beats 1
+   within Tier 2, not configurable. The draft's plain "0 wins" would let a
+   user's rule silently overturn a curated call. (Draft OQ-6.)
+9. **Granularity.** **Decided:** rules only, no per-patient overrides, which
+   would amount to tuning individual patients by hand. (Draft OQ-5.)
+10. **Provenance at two levels.** **Decided:** gene calls and node calls are
+    both shown, and the preview counts nodes left NA by disagreement. (Draft
+    OQ-11 in part.)
+11. **Readout.** **Decided:** the user picks the output nodes and one primary
+    node; raw values always shown; the ratio undefined below a stated minimum.
+    (Draft OQ-7.)
+12. **Mutation data.** **Decided:** supplied by the user, checksummed per run.
+    No release is pinned. Readers expect MAF and GISTIC column names; other
+    formats need a column mapping. (Draft OQ-2.)
+13. **Outcome data.** **Decided:** no hiding and no mandatory freeze. The
+    draft's scheme assumed cell-line drug-response AUC; a clinical cohort has
+    groups, which `compare_groups` already handles. Replaced by permanent
+    exploratory marking (RN-6) and by RN-8. (Draft OQ-8.)
+14. **Noise threshold.** **Decided:** measured from repeated seeds, provisional
+    until then. The draft's 0.014 is not adopted.
+15. **Runtime.** **Decided:** designed as a background job regardless, since the
+    session already allows one at a time. Actual cohort runtime is to be
+    measured, not assumed. (Draft OQ-10.)
+16. **Packaging.** **Decided:** one package, optional `workbench` extra, window
+    opened on demand, state in a local workspace folder, single user, local
+    only. No Docker and no hosted service in V1. (Draft OQ-12, OQ-13, OQ-14.)
+17. **Agent boundary.** **Decided:** propose-only, acceptance in the window
+    behind a per-launch token, no `accept_rule` tool, external file edits load
+    as pending. Recorded as a guard against accidents, not a security boundary.
+18. **Build order.** **Decided:** engine and tests first, window second. There
+    is no point painting a graph before the calls behind it are provably right.
+19. **Validation cohort.** **Decided:** the prostate model and TCGA data already
+    in `test_data/`. The BRAF data is not in this repository and is not a
+    dependency.
+
+## Acceptance criteria
+
+- **AC-1:** with the ready-made Tier 2 rules switched on and the same OncoKB,
+  driver and symbol tables, the engine reproduces `build_mutant_profile`'s
+  profile exactly, on the prostate cohort. This checks the engine against code
+  already validated for parity with the original (`docs/profile-parity.md`).
+- **AC-2:** with Tier 1 only, every call traces to an OncoKB entry, and the
+  exact/general split is reported.
+- **AC-3:** switching a rule and rerunning changes only the patients the
+  preview listed, including the nodes it said would stay NA.
+- **AC-4:** any recorded run replays from its record, reproducing its results
+  within the measured noise.
+- **AC-5:** a rule the agent proposes has no effect until the user accepts it in
+  the workbench.
+- **AC-6:** every node call shown carries its genes, variants, rules and tier,
+  or a stated reason for being NA or unreachable.
+
+## Milestones
+
+1. **M1 Engine.** Rules engine, `rules.yaml`, Tier 1 with general OncoKB
+   entries, the ready-made Tier 2 rules, provenance, preview. Tests to AC-1,
+   AC-2, AC-3. No UI.
+2. **M2 Workspace.** Workspace folder, run records, replay, comparison, the
+   measured noise threshold. Tests to AC-4.
+3. **M3 Workbench.** Graph, provenance panel, rule editor, results, cohort
+   table.
+4. **M4 Agent.** The MCP tools of section 8, pending proposals, shared state,
+   the acceptance token. Tests to AC-5, AC-6.
+
+## Out of scope
+
+- Editing the model's logic: nodes, edges and logical rules stay in MaBoSS
+  (spec 00).
+- Fitting model parameters to outcome data.
+- Protein (RPPA) profiles, and merging mutation with RNA calls (spec 11).
+- Per-patient manual overrides, editable RNA settings, configurable conflict
+  policy.
+- Multiple users, authentication, remote or hosted deployment.
+- Downloading OncoKB, driver, mutation or expression data: all are supplied by
+  the user.
+
+## Prerequisites
+
+- Release 2.6.0: the PROFILE plugin works only once it is on PyPI (CLAUDE.md).
+  This spec's work follows it.
+- An OncoKB annotated-variants table for a real Tier 1. Whether one is at hand
+  is unresolved; RU-5 keeps M1 testable without it.

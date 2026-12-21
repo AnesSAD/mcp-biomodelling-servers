@@ -1,6 +1,7 @@
 # 00 — Overview and glossary
 
-Status: Accepted (2026-12-09)
+Status: Accepted (2026-12-09); glossary extended 2026-12-21 with spec 12's terms
+(no decision of this spec changed)
 
 ## Purpose
 
@@ -42,6 +43,11 @@ such as more Apoptosis or less Proliferation.
 | **Cohort** | The set of patients personalized and simulated together. |
 | **WT run** | Simulation of the unmodified generic model, used as a reference. |
 | **Treatment** | A simulated perturbation of one or more nodes (inhibition or activation, full or partial) applied to a patient-specific model (spec 06). |
+| **Interpretation rule** | A condition on raw variants plus the value it sets, used to turn omics data into profile values (spec 12). Distinct from a *logical rule*, which is the model's own logic and is never edited by this server. |
+| **Call** | One 0/1 value an interpretation rule produces for one patient and one gene, before aggregation to a model node (spec 12). |
+| **Tier 1 / Tier 2** | Tier 1 calls are what a curated source (OncoKB) asserts: read-only, and they win conflicts. Tier 2 calls come from the user's own rules and only fill Tier 1's blanks (spec 12). |
+| **Workspace** | The local folder holding interpretation rules, input checksums and run history, so that work survives a session (spec 12). |
+| **Workbench** | The local interactive window onto a workspace (spec 12). |
 
 ## Workflow
 

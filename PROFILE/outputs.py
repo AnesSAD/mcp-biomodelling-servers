@@ -104,6 +104,16 @@ class WorkspaceResult(StructuredOutputModel):
     inputs: dict[str, str | int] = Field(description="Saved data files and settings, used by every preview.")
 
 
+class RuleProposalResult(StructuredOutputModel):
+    """Result of ``propose_rule``: the rule as stored, pending."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    rule: RuleEntry
+    rules_file: str
+    accept_command: str = Field(description="What the user runs to accept the rule. The agent has no way to.")
+
+
 class RuleListResult(StructuredOutputModel):
     """Result of ``list_rules``."""
 

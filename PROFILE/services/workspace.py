@@ -44,6 +44,21 @@ class Workspace:
         return {key: self.inputs[key] for key in keys if self.inputs.get(key) is not None}
 
 
+def propose_rule(workspace: Workspace, rule: Rule) -> Rule:
+    """Add ``rule`` to the workspace's rules file. It loads as pending until the user accepts it.
+
+    An existing rule is never replaced: a different rule needs a new id.
+    """
+    existing = workspace.rules()
+    if any(other.id == rule.id for other in existing):
+        raise ValueError(
+            f"A rule with id {rule.id!r} already exists. Propose a different id: an existing rule is "
+            "never replaced or edited here."
+        )
+    save_rules(workspace.rules_path, [*existing, rule])
+    return next(other for other in workspace.rules() if other.id == rule.id)
+
+
 def open_workspace(
     path: str | Path,
     *,

@@ -101,3 +101,119 @@ def test_rules_cannot_be_listed_before_a_workspace_is_open():
     sid = session()
 
     assert "open_workspace" in error_text(call("list_rules", {"session_id": sid}))
+
+
+# ---------------------------------------------------------------------------
+# Proposing a rule
+# ---------------------------------------------------------------------------
+
+AKT1_RULE = {
+    "id": "akt1_missense",
+    "name": "AKT1 missense is an activation",
+    "value": 1,
+    "genes": ["AKT1"],
+    "variant_classes": ["Missense_Mutation"],
+    "request": "Missense mutations in AKT1 should count as an activation.",
+}
+
+
+def propose(sid, **fields):
+    return call("propose_rule", {"session_id": sid, **{**AKT1_RULE, **fields}})
+
+
+def test_a_proposed_rule_is_pending_and_keeps_the_users_sentence(folder):
+    sid = session()
+    open_workspace(sid, folder)
+
+    result = propose(sid)
+
+    assert not result.is_error, result.content[0].text
+    rule = result.structured_content["rule"]
+    assert (rule["author"], rule["status"], rule["enabled"]) == ("agent", "pending", True)
+    assert rule["request"] == AKT1_RULE["request"]
+    assert "Missense mutations in AKT1" in (folder / "rules.yaml").read_text()
+    assert "mcp-profile-server accept" in result.content[0].text  # how the user accepts it
+    listed = call("list_rules", {"session_id": sid}).structured_content
+    assert (listed["active"], listed["pending"], listed["switched_on"]) == (5, 1, 0)  # nothing new is run
+    assert rules_of(sid)["truncating"]["status"] == "active"  # the other rules are untouched
+
+
+def test_the_agent_cannot_replace_a_rule_that_exists(folder):
+    sid = session()
+    open_workspace(sid, folder)
+    propose(sid)
+
+    assert "already exists" in error_text(propose(sid, value=0))
+    assert "already exists" in error_text(propose(sid, id="truncating"))  # not even a ready-made one
+
+
+def refused(result, field):
+    """The call failed because of ``field``, not because the tool is missing."""
+    text = error_text(result)
+    assert "nknown tool" not in text, text
+    assert field in text, text
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"driver_role": "oncogen"}, "driver_role"),
+        ({"predictions": ["SIFT:tolerated"]}, "predictions"),
+        ({"value": 2}, "value"),
+        ({"copy_number": 1}, "copy_number"),
+        ({"id": "Not A Slug"}, "id"),
+        ({"request": "   "}, "request"),
+        ({"genes": ["G"] * 101}, "genes"),
+    ],
+)
+def test_a_proposal_the_engine_cannot_run_is_refused(folder, change, field):
+    sid = session()
+    open_workspace(sid, folder)
+
+    refused(propose(sid, **change), field)
+
+    assert rules_of(sid).keys() == {"truncating", "driver_oncogene", "driver_suppressor", "amplification", "deep_deletion"}
+
+
+def test_a_copy_number_rule_cannot_carry_variant_conditions(folder):
+    sid = session()
+    open_workspace(sid, folder)
+
+    message = error_text(propose(sid, copy_number=2))  # the AKT1 rule has genes and variant classes
+
+    assert "copy-number rule" in message
+
+
+def test_arguments_that_would_grant_acceptance_are_ignored(folder):
+    sid = session()
+    open_workspace(sid, folder)
+
+    # The tool does not declare these, and the server drops undeclared arguments: they cannot take effect.
+    result = propose(sid, status="active", author="user", enabled=False)
+
+    rule = result.structured_content["rule"]
+    assert (rule["author"], rule["status"], rule["enabled"]) == ("agent", "pending", True)
+    assert rules_of(sid)["akt1_missense"]["status"] == "pending"
+
+
+def test_there_is_no_tool_that_accepts_a_rule():
+    import asyncio
+
+    from mcp import Client
+
+    from tests.test_profile_mcp import mcp
+
+    async def names():
+        async with Client(mcp) as client:
+            return [tool.name for tool in (await client.list_tools()).tools]
+
+    tools = asyncio.run(names())
+
+    assert {"open_workspace", "list_rules", "propose_rule"} <= set(tools)
+    assert not [name for name in tools if "accept" in name or "approve" in name]
+
+
+def test_a_rule_cannot_be_proposed_before_a_workspace_is_open():
+    sid = session()
+
+    assert "open_workspace" in error_text(propose(sid))

@@ -100,6 +100,10 @@ EXPECTED_NAMED_OUTPUTS = {
         "load_profile": "ProfileLoadResult",
         "build_mutant_profile": "MutantProfileResult",
         "build_rna_profile": "RnaProfileResult",
+        "open_workspace": "WorkspaceResult",
+        "list_rules": "RuleListResult",
+        "propose_rule": "RuleProposalResult",
+        "preview_rules": "RulePreviewResult",
         "list_profiles": "ProfileListResult",
         "inspect_profile": "ProfileInspectionResult",
         "preview_personalization": "PersonalizationPreview",
@@ -151,7 +155,7 @@ EXPECTED_TOOL_COUNTS = {
     "NeKo": 35,
     "BioMASS": 22,
     "PhysiCell": 36,
-    "PROFILE": 31,
+    "PROFILE": 35,
 }
 TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 INTERNAL_PARAMETER_NAMES = {

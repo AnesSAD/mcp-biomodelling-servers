@@ -360,16 +360,30 @@ a chat client is a bonus where supported, never relied on.
 Following spec 07's conventions (`domain_tool`, bounded tables, structured
 outputs):
 
-| Tool | Does |
-|---|---|
-| `open_workbench` | Start the window and open it; return the port, or the install command if the extra is missing |
-| `list_rules` | The active and pending rules, with tier, author and status |
-| `propose_rule` | Create a rule with status `pending`, from fields plus the originating sentence |
-| `preview_rules` | The impact report of RU-9, with nothing simulated |
-| `run_workbench` | Start a run on the active rules; returns a run id |
-| `get_run` | A run's record and results |
-| `compare_runs` | The comparison of RN-4 |
-| `get_patient_calls` | One patient's provenance, gene and node level (PR-1) |
+| Tool | Does | State |
+|---|---|---|
+| `open_workspace` | Open or create the folder holding `rules.yaml` and the saved data paths (RN-1) | built |
+| `list_rules` | The active and pending rules, with author, status, on/off and conditions | built |
+| `propose_rule` | Create a rule with status `pending`, from typed fields plus the originating sentence; never replaces a rule | built |
+| `preview_rules` | The impact report of RU-9 for one rule, as if accepted (or switched on or off), with nothing simulated | built |
+| `open_workbench` | Start the window and open it; return the port, or the install command if the extra is missing | M3 |
+| `run_workbench` | Start a run on the active rules; returns a run id | M2 |
+| `get_run` | A run's record and results | M2 |
+| `compare_runs` | The comparison of RN-4 | M2 |
+| `get_patient_calls` | One patient's provenance, gene and node level (PR-1) | M2 |
+
+`open_workspace` is the minimal part of the workspace (RN-1) that the rules tools
+need; it saves the data paths once so that a preview does not repeat them.
+`preview_rules` previews one rule at a time: a pending rule as if the user had
+accepted it, any rule as if switched on or off.
+
+**Accepting is not a tool.** Until the workbench has a window, the user accepts
+with `mcp-profile-server accept --workspace DIR RULE_ID...`, which shows each
+rule with the sentence it came from and asks. It is a command, so the agent has
+no tool for it (WB-5). The tool does not declare `author`, `status` or `enabled`;
+the server drops undeclared arguments, so passing them has no effect, and a
+proposal is always stored as agent-authored, pending and on. The tools preview
+only: nothing yet builds a profile from the rules or lets `run_cohort` use them.
 
 Every run the agent starts is recorded as agent-started. The surface works with
 any MCP client, including ones that cannot display interactive UIs.

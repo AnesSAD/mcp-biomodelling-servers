@@ -121,6 +121,23 @@ def _read_accepted(path: Path) -> dict[str, str]:
         raise ValueError(f"{file} is not a record of accepted rules: {exc}") from exc
 
 
+def describe_rule(rule: Rule) -> str:
+    conditions = [
+        f"{label}={', '.join(items)}"
+        for label, items in (
+            ("genes", rule.genes), ("classes", rule.variant_classes), ("not classes", rule.except_variant_classes),
+            ("changes", rule.protein_changes), ("predicted", rule.predictions),
+        )
+        if items
+    ]
+    if rule.driver_role:
+        conditions.append(f"driver={rule.driver_role}")
+    if rule.copy_number is not None:
+        conditions.append(f"copy number {rule.copy_number:+d}")
+    state = "pending" if rule.status == "pending" else ("on" if rule.enabled else "off")
+    return f"- {rule.id} [{state}, {rule.author}] sets {rule.value}: {rule.name} ({'; '.join(conditions) or 'any variant'})"
+
+
 # ---------------------------------------------------------------------------
 # Reading and checking
 # ---------------------------------------------------------------------------

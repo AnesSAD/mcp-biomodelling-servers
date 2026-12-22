@@ -4,6 +4,7 @@ The agent can look at rules and, in the same module, propose one and preview it.
 accept a rule: acceptance is the user's (WB-5).
 """
 import logging
+from dataclasses import replace
 from typing import Annotated, Literal
 
 from mcp.types import CallToolResult
@@ -16,14 +17,19 @@ from ..contracts import IDEMPOTENT, NON_IDEMPOTENT, READ_ONLY, NonEmptyString
 from ..locking import session_locked
 from ..outputs import (
     NAME_LIST_LIMIT,
+    ChangeRow,
+    DisagreementRow,
     NameList,
     RuleEntry,
     RuleListResult,
+    RulePreviewResult,
     RuleProposalResult,
     WorkspaceResult,
 )
 from ..services.interpret import ONCOKB_MATCHING
+from ..services.preview import preview_rule_change
 from ..services.rules import Rule
+from ..services.rules import describe_rule as _describe
 from ..services.workspace import open_workspace as _open_workspace
 from ..services.workspace import propose_rule as _propose_rule
 from ..session_manager import ensure_session
@@ -48,23 +54,6 @@ def rule_entry(rule: Rule) -> RuleEntry:
         copy_number=rule.copy_number,
         request=rule.request,
     )
-
-
-def _describe(rule: Rule) -> str:
-    conditions = [
-        f"{label}={', '.join(items)}"
-        for label, items in (
-            ("genes", rule.genes), ("classes", rule.variant_classes), ("not classes", rule.except_variant_classes),
-            ("changes", rule.protein_changes), ("predicted", rule.predictions),
-        )
-        if items
-    ]
-    if rule.driver_role:
-        conditions.append(f"driver={rule.driver_role}")
-    if rule.copy_number is not None:
-        conditions.append(f"copy number {rule.copy_number:+d}")
-    state = "pending" if rule.status == "pending" else ("on" if rule.enabled else "off")
-    return f"- {rule.id} [{state}, {rule.author}] sets {rule.value}: {rule.name} ({'; '.join(conditions) or 'any variant'})"
 
 
 @tool(title="Open a workspace of interpretation rules", annotations=IDEMPOTENT, structured_output=True)
@@ -95,7 +84,13 @@ def open_workspace(
     symbols_path: NonEmptyString | None = Field(
         default=None, description="Optional HGNC table to update old gene symbols of the copy-number file."
     ),
-    oncokb_matching: Annotated[str, Field(description=f"One of: {', '.join(ONCOKB_MATCHING)}.")] | None = None,
+    oncokb_matching: NonEmptyString | None = Field(
+        default=None,
+        description=(
+            f"How OncoKB entries are matched: {', '.join(ONCOKB_MATCHING)}. 'exact' reproduces the original "
+            "PROFILE (exact protein changes only); the default also uses the table's general entries."
+        ),
+    ),
     sample_id_length: int | None = Field(
         default=None, ge=1, description="Cut mutation sample IDs to this length (15 for TCGA barcodes)."
     ),
@@ -190,13 +185,26 @@ def propose_rule(
             description="The user's own words that led to this rule, kept next to it so they can check it.",
         ),
     ],
-    genes: Names | None = None,
-    variant_classes: Names | None = None,
-    except_variant_classes: Names | None = None,
-    protein_changes: Names | None = None,
-    predictions: Annotated[list[Literal["SIFT:deleterious", "PolyPhen:damaging"]], Field(max_length=2)] | None = None,
-    driver_role: Literal["oncogene", "tumour_suppressor"] | None = None,
-    copy_number: Literal[2, -2] | None = None,
+    genes: Names | None = Field(default=None, description="HUGO gene symbols the rule applies to. Omit for any gene."),
+    variant_classes: Names | None = Field(
+        default=None, description="MAF variant classes, e.g. ['Nonsense_Mutation']. Omit for any class."
+    ),
+    except_variant_classes: Names | None = Field(
+        default=None, description="Variant classes the rule must not apply to, e.g. ['Silent']."
+    ),
+    protein_changes: Names | None = Field(
+        default=None, description="Exact protein changes, e.g. ['V600E']; a leading 'p.' does not matter."
+    ),
+    predictions: Annotated[list[Literal["SIFT:deleterious", "PolyPhen:damaging"]], Field(max_length=2)] | None = Field(
+        default=None, description="Predictor calls; the rule applies when any one holds."
+    ),
+    driver_role: Literal["oncogene", "tumour_suppressor"] | None = Field(
+        default=None, description="Apply only to genes with this role in the workspace's driver table."
+    ),
+    copy_number: Literal[2, -2] | None = Field(
+        default=None,
+        description="GISTIC level: 2 (amplification) or -2 (deep deletion). Makes it a copy-number rule.",
+    ),
     session_id: NonEmptyString | None = Field(
         default=None, description="Session holding the workspace. Omit to use the active default session."
     ),
@@ -234,3 +242,87 @@ def propose_rule(
         "\nNEXT STEP: call preview_rules(rule_id=" + repr(rule.id) + ") to show what it would change.",
     ])
     return structured_report(text, report)
+
+
+def _shown(value: float) -> str:
+    return "NA" if value != value else f"{value:g}"  # NaN is the only value not equal to itself
+
+
+@tool(title="Preview what a rule would change", annotations=READ_ONLY, structured_output=True)
+@session_locked
+def preview_rules(
+    rule_id: Annotated[str, Field(min_length=1, description="The rule to preview (see list_rules).")],
+    enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Omit to preview the rule as if it were accepted and switched on. True or False previews "
+            "switching it on or off."
+        ),
+    ),
+    session_id: NonEmptyString | None = Field(
+        default=None, description="Session holding the model and workspace. Omit to use the active default session."
+    ),
+) -> Annotated[CallToolResult, RulePreviewResult]:
+    """Show what one rule would change in the profile, before anything is simulated.
+
+    Builds the profile with and without the rule, from the data files saved in the workspace, and
+    reports the calls it makes, the patients and nodes whose value changes, and the nodes that
+    stay missing because their genes disagree (a 0 next to a 1): the usual reason a correct rule
+    seems to do nothing. A pending rule is previewed as if the user had accepted it; the preview
+    never accepts, saves or simulates anything. Needs a loaded model and a workspace with data files.
+    """
+    sess = ensure_session(session_id)
+    workspace = sess.require_workspace()
+    model = sess.require_model()
+    files = workspace.data_files()
+    if "mutations_path" not in files and "cna_path" not in files:
+        raise ValueError(
+            "The workspace has no mutations_path or cna_path saved. Call open_workspace(path, "
+            "mutations_path=...) first."
+        )
+    rules = workspace.rules()
+    target = next((rule for rule in rules if rule.id == rule_id), None)
+    if target is None:
+        raise ValueError(f"No rule {rule_id!r} in the workspace (rules: {', '.join(rule.id for rule in rules)}).")
+    pending = target.status == "pending"
+    switched = True if enabled is None else enabled
+    assumes = ("accepted and " if pending else "") + f"switched {'on' if switched else 'off'}"
+    if target.status == "active" and target.enabled == switched:
+        assumes = f"already active and {'on' if switched else 'off'}: nothing changes"
+    preview = preview_rule_change(
+        model, rules, replace(target, status="active", enabled=switched), mapping=workspace.mapping(), **files
+    )
+
+    node_changes = [
+        ChangeRow(patient=row.patient, node=row.node, before=_shown(row.before), after=_shown(row.after))
+        for row in preview.node_changes.itertuples()
+    ]
+    stays_na = [
+        DisagreementRow(patient=row.patient, node=row.node, genes=row.genes)
+        for row in preview.stays_na.itertuples()
+    ]
+    report = RulePreviewResult(
+        server="PROFILE", session_id=sess.session_id, rule_id=rule_id, assumes=assumes,
+        calls=preview.calls, applied=preview.applied, overridden=preview.overridden,
+        patients=NameList.of(preview.patients), nodes=NameList.of(preview.nodes),
+        node_change_total=len(node_changes), node_changes=node_changes[:NAME_LIST_LIMIT],
+        stays_na_total=len(stays_na), stays_na=stays_na[:NAME_LIST_LIMIT],
+    )
+    lines = [f"Rule {rule_id!r} previewed as {assumes}."]
+    lines.append(
+        f"It makes {preview.calls} call(s): {preview.applied} used, {preview.overridden} beaten by Tier 1 "
+        "or by a mutation value."
+    )
+    if preview.calls == 0:
+        lines.append("It makes no calls on this data: check its genes, classes, protein changes and the data files.")
+    lines.append(
+        f"It would change {len(node_changes)} node value(s) in {report.patients.total} patient(s)"
+        + (f" (nodes: {', '.join(report.nodes.names[:10])})." if node_changes else ".")
+    )
+    if stays_na:
+        lines.append(
+            f"{len(stays_na)} node value(s) stay missing because their genes disagree, e.g. "
+            f"{stays_na[0].patient} {stays_na[0].node}: {stays_na[0].genes}."
+        )
+    lines.append("Nothing was simulated, accepted or saved.")
+    return structured_report("\n".join(lines), report)

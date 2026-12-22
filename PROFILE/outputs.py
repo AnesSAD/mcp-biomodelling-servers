@@ -114,6 +114,41 @@ class RuleProposalResult(StructuredOutputModel):
     accept_command: str = Field(description="What the user runs to accept the rule. The agent has no way to.")
 
 
+class ChangeRow(StructuredOutputModel):
+    """One node value a rule would change for one patient ('NA' is missing)."""
+
+    patient: str
+    node: str
+    before: str
+    after: str
+
+
+class DisagreementRow(StructuredOutputModel):
+    """A node left missing because its genes disagree: some are called 0 and some 1."""
+
+    patient: str
+    node: str
+    genes: str = Field(description="The called genes and their values, e.g. 'AKT1=1, AKT2=0'.")
+
+
+class RulePreviewResult(StructuredOutputModel):
+    """Result of ``preview_rules``: what one rule would change. Nothing is simulated or saved."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    rule_id: str
+    assumes: str = Field(description="What the preview assumed about the rule, e.g. 'accepted and switched on'.")
+    calls: int = Field(ge=0, description="Calls the rule makes.")
+    applied: int = Field(ge=0, description="Of those, calls that are used.")
+    overridden: int = Field(ge=0, description="Of those, calls beaten by Tier 1 or by a mutation value.")
+    patients: NameList
+    nodes: NameList
+    node_change_total: int = Field(ge=0)
+    node_changes: list[ChangeRow] = Field(max_length=NAME_LIST_LIMIT)
+    stays_na_total: int = Field(ge=0)
+    stays_na: list[DisagreementRow] = Field(max_length=NAME_LIST_LIMIT)
+
+
 class RuleListResult(StructuredOutputModel):
     """Result of ``list_rules``."""
 

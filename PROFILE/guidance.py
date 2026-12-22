@@ -19,7 +19,11 @@ PROFILE_SERVER_INSTRUCTIONS = (
     "Apoptosis up and Proliferation down is required; it runs in the background, follow it "
     "with `get_screen_status` and read it with `get_screen_results`). A model can also come "
     "from MaBoSS (`import_maboss_handoff`), and one patient's model can be sent to files, "
-    "MaBoSS or PhysiCell with `export_patient_model`. Personalized "
+    "MaBoSS or PhysiCell with `export_patient_model`. To work out how mutations become 0/1 calls "
+    "with the user, open a workspace of interpretation rules with `open_workspace`, read it with "
+    "`list_rules`, `propose_rule` what the user asks for and show its effect with `preview_rules`; "
+    "a proposed rule stays pending, does nothing, and only the user can accept it (these tools "
+    "preview: they do not yet build a profile or run a cohort). Personalized "
     "results are model predictions, not clinical advice. Read "
     "`docs://profile/agent_manual` or use `profile_workflow_prompt` for the "
     "complete workflow."
@@ -343,13 +347,39 @@ want, for one patient, several, or a whole cohort.
 * **Sandboxed hosts** (servers cannot read each other's files): call `export_handoff_bundle` on the
   producing server and pass the result as `handoff_bundle` to the importing tool.
 
-## 9. Tools
+## 9. Interpretation rules (work in progress)
+How mutations become 0/1 calls is a set of rules the user can read and change. These tools let
+you take part, never decide: **you can propose a rule; only the user can accept it.**
+
+* `open_workspace(path, mutations_path=..., mapping_path=..., ...)` opens a folder holding
+  `rules.yaml` and remembers the data files (also `cna_path`, `oncokb_path`, `drivers_path`,
+  `symbols_path`, `sample_id_length`). A new folder starts with five ready-made rules, all switched off.
+* `list_rules` shows each rule: author, status (`active` or `pending`), on/off, conditions.
+  Only active rules that are on are run.
+* `propose_rule(id, name, value, request, ...)` stores a rule as **pending**. Put the user's own words in
+  `request`. Conditions are fields (genes, variant classes, protein changes, predictions, driver role,
+  copy number); blank means any, a list matches any item, every filled field must match. If the user's
+  request cannot be written with these fields, say which part cannot and propose the nearest rule: do
+  not approximate silently. An existing rule is never replaced; use a new id.
+* `preview_rules(rule_id)` shows what the rule would change (calls it makes, patients and nodes, nodes that
+  stay missing because their genes disagree), as if it were accepted. It needs the model loaded. Nothing
+  is simulated or saved.
+* To accept, the user runs `mcp-profile-server accept --workspace DIR RULE_ID` (it shows the rule and asks).
+  Tell the user this; do not try to work around it by editing `rules.yaml` or its `.accepted.json`: a rule
+  changed there goes back to pending.
+* **Not yet connected:** these tools do not build a profile from the rules, and `run_cohort` does not use
+  them. Say so rather than implying a cohort reflects the rules.
+* A Tier 1 call is what OncoKB asserts (when the user supplied its table); a Tier 2 call is a rule. Tier 1
+  wins variant by variant, 0 beats 1 within a patient and gene, and a mutation value beats copy number.
+
+## 10. Tools
 * **Sessions:** `create_session`, `list_sessions`, `list_artifact_sessions`,
   `set_default_session`, `delete_session`
 * **Model:** `load_model`, `import_maboss_handoff`, `inspect_model`
 * **Profiles:** `load_profile`, `build_mutant_profile`, `build_rna_profile`, `list_profiles`,
   `inspect_profile`
 * **Personalization:** `preview_personalization`
+* **Interpretation rules:** `open_workspace`, `list_rules`, `propose_rule`, `preview_rules`
 * **Cohort:** `run_cohort`, `get_cohort_status`, `cancel_cohort_run`, `resume_cohort_run`
 * **Results:** `get_cohort_results`, `compare_groups`, `plot_cohort`, `export_cohort_results`
 * **Treatments:** `screen_treatments`, `get_screen_status`, `cancel_screen`, `resume_screen`, `get_screen_results`

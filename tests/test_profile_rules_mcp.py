@@ -217,3 +217,146 @@ def test_a_rule_cannot_be_proposed_before_a_workspace_is_open():
     sid = session()
 
     assert "open_workspace" in error_text(propose(sid))
+
+
+# ---------------------------------------------------------------------------
+# Previewing a rule
+# ---------------------------------------------------------------------------
+
+
+def preview(sid, rule_id="akt1_missense", **arguments):
+    return call("preview_rules", {"session_id": sid, "rule_id": rule_id, **arguments})
+
+
+def switch_on_truncating(folder):
+    path = folder / "rules.yaml"
+    text = path.read_text()
+    assert "enabled: false" in text
+    path.write_text(text.replace("enabled: false", "enabled: true", 1))  # the first rule is 'truncating'
+
+
+@pytest.fixture
+def ready(folder, data_files):
+    """A session with the model, a workspace with truncating on, and a pending AKT1 proposal."""
+    sid = session()
+    load_fumia(sid)
+    open_workspace(sid, folder, **data_files)
+    switch_on_truncating(folder)
+    assert not propose(sid).is_error
+    return sid
+
+
+def test_a_pending_rule_is_previewed_as_if_it_were_accepted(ready):
+    result = preview(ready)
+
+    assert not result.is_error, result.content[0].text
+    report = result.structured_content
+    assert "accepted and switched on" in report["assumes"]
+    assert (report["calls"], report["applied"], report["overridden"]) == (2, 2, 0)
+    assert report["patients"]["names"] == ["P1", "P2"]  # P3 is not touched
+    assert report["nodes"]["names"] == ["AKT"]
+    changes = {(r["patient"], r["node"]): (r["before"], r["after"]) for r in report["node_changes"]}
+    assert changes == {("P1", "AKT"): ("0", "NA"), ("P2", "AKT"): ("NA", "1")}
+    assert report["stays_na"] == [{"patient": "P1", "node": "AKT", "genes": "AKT1=1, AKT2=0"}]
+    assert "Nothing was simulated" in result.content[0].text
+
+
+def test_previewing_changes_nothing(ready, folder):
+    first = preview(ready).structured_content
+    assert first["calls"] == 2  # a real preview, not an error
+    before = (folder / "rules.yaml").read_text()
+
+    second = preview(ready).structured_content
+
+    assert first == second
+    assert (folder / "rules.yaml").read_text() == before
+    assert rules_of(ready)["akt1_missense"]["status"] == "pending"  # still not accepted, still not run
+
+
+def test_a_rule_can_be_previewed_switched_off(ready):
+    report = preview(ready, "truncating", enabled=False).structured_content
+
+    assert "switched off" in report["assumes"]
+    assert report["patients"]["names"] == ["P1", "P3"]  # the AKT2 and TP53 calls it makes
+    assert report["calls"] == 2
+
+
+def test_a_pending_proposal_does_not_leak_into_another_preview(ready):
+    with_proposal = preview(ready, "truncating", enabled=False).structured_content
+
+    assert "akt1_missense" not in str(with_proposal["nodes"])  # the proposal is not run, so it is not in the base
+    assert with_proposal["node_changes"][0]["after"] == "NA"
+
+
+def test_a_rule_that_is_already_active_and_on_changes_nothing(ready, folder):
+    from PROFILE.cli import accept_main
+
+    assert accept_main(["--workspace", str(folder), "--yes", "akt1_missense"]) == 0
+
+    result = preview(ready)
+
+    assert result.structured_content["patients"]["total"] == 0
+    assert "already active and on" in result.content[0].text
+
+
+def test_a_preview_needs_a_model_data_and_a_known_rule(folder, data_files):
+    sid = session()
+    open_workspace(sid, folder, **{"mapping_path": data_files["mapping_path"]})
+    assert "load_model" in error_text(preview(sid))
+
+    load_fumia(sid)
+    assert "mutations_path" in error_text(preview(sid))
+
+    open_workspace(sid, folder, **data_files)
+    assert "no_such_rule" in error_text(preview(sid, "no_such_rule"))
+    assert "open_workspace" in error_text(preview(session()))
+
+
+# ---------------------------------------------------------------------------
+# Accepting, as the user (until the workbench exists)
+# ---------------------------------------------------------------------------
+
+
+def test_accepting_shows_the_rule_and_asks_first(ready, folder, monkeypatch, capsys):
+    from PROFILE.cli import accept_main
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    assert accept_main(["--workspace", str(folder), "akt1_missense"]) == 1
+    shown = capsys.readouterr().out
+    assert "AKT1 missense is an activation" in shown and "Missense mutations in AKT1" in shown
+    assert rules_of(ready)["akt1_missense"]["status"] == "pending"
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert accept_main(["--workspace", str(folder), "akt1_missense"]) == 0
+    assert rules_of(ready)["akt1_missense"]["status"] == "active"
+
+
+def test_accepting_an_unknown_rule_or_folder_fails_clearly(folder, capsys):
+    from PROFILE.cli import accept_main
+
+    assert accept_main(["--workspace", str(folder), "--yes", "x"]) == 1
+    assert "rules.yaml" in capsys.readouterr().err
+
+    folder.mkdir()
+    sid = session()
+    open_workspace(sid, folder)
+    assert accept_main(["--workspace", str(folder), "--yes", "nope"]) == 1
+    assert "no rule 'nope'" in capsys.readouterr().err.lower().replace("there is ", "")
+
+
+def test_the_server_command_accepts_rules_through_its_accept_subcommand(ready, folder, monkeypatch):
+    import sys
+
+    import PROFILE
+    import PROFILE.cli
+    from mcp_biomodelling_servers.profile import main
+
+    # In the installed package the folder is mcp_biomodelling_servers.PROFILE; stand it in here.
+    monkeypatch.setitem(sys.modules, "mcp_biomodelling_servers.PROFILE", PROFILE)
+    monkeypatch.setitem(sys.modules, "mcp_biomodelling_servers.PROFILE.cli", PROFILE.cli)
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["accept", "--workspace", str(folder), "--yes", "akt1_missense"])
+
+    assert stopped.value.code == 0
+    assert rules_of(ready)["akt1_missense"]["status"] == "active"

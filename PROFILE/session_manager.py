@@ -26,6 +26,7 @@ from .services.model import LoadedModel
 from .services.profiles import Profile
 from .services.runs import BackgroundRun
 from .services.treatments import ScreenRun
+from .services.workspace import Workspace
 
 
 @dataclass
@@ -35,6 +36,7 @@ class ProfileSession:
     session_id: str
     model: LoadedModel | None = None
     profiles: dict[str, Profile] = field(default_factory=dict)
+    workspace: Workspace | None = None  # the folder of interpretation rules (spec 12)
     runs: dict[str, CohortRun] = field(default_factory=dict)
     screens: dict[str, ScreenRun] = field(default_factory=dict)
     # Original patient ID -> pseudonym, so that one patient keeps one pseudonym per session.
@@ -62,6 +64,19 @@ class ProfileSession:
         if self.model is None:
             raise RuntimeError("No model loaded in this session. Call load_model() first.")
         return self.model
+
+    def set_workspace(self, workspace: Workspace) -> None:
+        with self._operation_lock:
+            self.workspace = workspace
+            self._touch_unlocked()
+
+    def require_workspace(self) -> Workspace:
+        if self.workspace is None:
+            raise RuntimeError(
+                "No workspace is open in this session. Call open_workspace(path) first: it holds the "
+                "interpretation rules and the data they run on."
+            )
+        return self.workspace
 
     def add_profile(self, profile: Profile) -> None:
         """Store a profile under its name. Names are never reused within a session."""

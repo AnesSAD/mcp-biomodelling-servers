@@ -71,6 +71,53 @@ class NameList(StructuredOutputModel):
         )
 
 
+class RuleEntry(StructuredOutputModel):
+    """One interpretation rule (spec 12), with whether it is accepted and switched on."""
+
+    id: str
+    name: str
+    author: Literal["user", "agent", "builtin"]
+    status: Literal["active", "pending"] = Field(
+        description="'pending' rules are never run: they wait for the user to accept them."
+    )
+    enabled: bool
+    value: Literal[0, 1] = Field(description="The call the rule sets.")
+    genes: NameList
+    variant_classes: NameList
+    except_variant_classes: NameList
+    protein_changes: NameList
+    predictions: list[str] = Field(max_length=2)
+    driver_role: Literal["oncogene", "tumour_suppressor"] | None = None
+    copy_number: Literal[2, -2] | None = None
+    request: str = Field(description="The plain-language request the rule came from.")
+
+
+class WorkspaceResult(StructuredOutputModel):
+    """Result of ``open_workspace``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    path: str
+    rules_file: str
+    rule_count: int = Field(ge=0)
+    pending_count: int = Field(ge=0)
+    inputs: dict[str, str | int] = Field(description="Saved data files and settings, used by every preview.")
+
+
+class RuleListResult(StructuredOutputModel):
+    """Result of ``list_rules``."""
+
+    server: Literal["PROFILE"]
+    session_id: str
+    rules_file: str
+    total: int = Field(ge=0)
+    active: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    switched_on: int = Field(ge=0, description="Active rules that are switched on: the ones that are run.")
+    rules: list[RuleEntry] = Field(max_length=NAME_LIST_LIMIT)
+    truncated: bool
+
+
 class ModelLoadResult(StructuredOutputModel):
     """Result of ``load_model``: how the generic model was classified."""
 

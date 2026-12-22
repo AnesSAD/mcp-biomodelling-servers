@@ -110,6 +110,9 @@ from .tools import (
     results as _results_tools,  # noqa: F401  (registers the results tools)
 )
 from .tools import (
+    rules as _rules_tools,  # noqa: F401  (registers the interpretation rules tools)
+)
+from .tools import (
     screens as _screens_tools,  # noqa: F401  (registers the treatment screening tools)
 )
 from .tools.guidance import (  # noqa: F401  (registers the prompt and resources)

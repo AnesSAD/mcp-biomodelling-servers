@@ -126,13 +126,16 @@ came from, and a condition expressed as fields:
 |---|---|---|
 | Genes | a list of HUGO symbols | any gene of the model |
 | Variant classes | a list, e.g. `Nonsense_Mutation` | any class |
+| Except variant classes | a list, e.g. `Silent` | no exclusion |
 | Protein change | an exact change, e.g. `V600E` | any change |
 | Prediction | `SIFT:deleterious`, `PolyPhen:damaging` | any prediction |
 | Driver role | `oncogene`, `tumour_suppressor` (from a 20/20+ table) | any role |
+| Copy number | GISTIC `2` (amplification) or `-2` (deep deletion) | a variant rule |
 | **Sets the gene to** | `0` or `1` | — (required) |
 
-Every filled field must match. Disjunction is expressed by writing several
-rules. There is no expression language and no user-supplied code.
+Every filled field must match. A rule with a copy-number level reads copy
+number and never variants, so it cannot carry variant fields. Disjunction is
+expressed by writing several rules. There is no expression language and no user-supplied code.
 
 **RU-2 Plain language in, fields stored.** The user describes a rule in natural
 language to an agent; the agent proposes the filled fields; the workbench shows
@@ -153,10 +156,23 @@ Tier 1 calls are produced by matching, in order:
 4. for copy number, the entries `Amplification` (GISTIC +2) and `Deletion`
    (GISTIC −2).
 
-`Gain` in the mutation effect gives 1, `Loss` gives 0; an entry with neither
-gives no call. The general entries are a correction: the current exact-match
-key can never match them, so Tier 1 would otherwise cover less than it appears
-to. The preview reports exact and general matches separately.
+`Gain` in the mutation effect gives 1, `Loss` gives 0 (`Gain` wins if both
+words appear, as in the original); an entry with neither gives no call. A
+variant covered by a general entry counts as listed in OncoKB.
+
+The matching is a setting, `oncokb_matching`: `exact` reproduces the original,
+which matches exact protein changes only and has no OncoKB copy-number calls;
+`with_general_entries` is the default and adds items 2 to 4. Each call's rule
+is recorded as `oncokb`, `oncokb_truncating`, `oncokb_oncogenic`,
+`oncokb_amplification` or `oncokb_deletion`, so the preview can report exact and
+general matches separately.
+
+**Unconfirmed.** That a real OncoKB download holds these general entries, under
+these names, and uses the column names `read_oncokb` expects (`Gene`,
+`Alteration`, `Mutation Effect`, the original notebook's format) has not been
+checked against one. If the entries are absent, the general matching finds
+nothing and does no harm. This must be confirmed on a real table before Tier 1
+coverage is claimed.
 
 **RU-5 Where Tier 1 comes from, and when it is absent.** OncoKB needs a
 registered download or token and nothing is shipped. The source is chosen in
@@ -181,21 +197,32 @@ does not start with a partial Tier 1: the user is told, and may choose
 explicitly to continue on Tier 2 alone. Each run records its Tier 1 source:
 `table`, `api` or `none`.
 
-**RU-6 Conflicts.** Tier 1 always wins; Tier 2 fills its blanks only. Within
-Tier 2, 0 beats 1, as `build_mutant_profile` already does when several variants
-hit one gene. The policy is not configurable in V1. Every conflict is listed in
-the workbench.
+**RU-6 Conflicts.** Tier 1 wins over Tier 2 **variant by variant**: a Tier 2
+rule only fills the variants Tier 1 has no call for. Across the variants of one
+patient and gene, 0 beats 1, as `build_mutant_profile` does. Per patient and
+gene the order is then: a value from a mutation (either tier), then a Tier 1
+copy-number call, then a Tier 2 copy-number call. A mutation value always beats
+copy number, as in the original, so a Tier 1 copy-number call does not override
+a Tier 2 mutation call. The policy is not configurable in V1. Every overridden
+call is kept with its reason (`applied` is false) and listed in the workbench.
 
-**RU-7 Ready-made rules.** The two non-OncoKB steps of the current procedure
-ship as Tier 2 rules, switched **off** by default: *truncating variants give 0*,
-and *predicted-damaging variants in driver genes give 1 (oncogene) or 0
-(suppressor)*. A GISTIC ±2 call on a gene OncoKB does not list also ships as a
-Tier 2 rule, off by default. Switching all of them on reproduces
-`build_mutant_profile` exactly (AC-1).
+**RU-7 Ready-made rules.** The non-OncoKB steps of the current procedure ship
+as Tier 2 rules, switched **off** by default: `truncating` (truncating variants
+give 0), `driver_oncogene` and `driver_suppressor` (predicted-damaging,
+non-truncating, non-silent variants in driver genes give 1 or 0; the suppressor
+wins), `amplification` (GISTIC +2 gives 1) and `deep_deletion` (GISTIC −2 gives
+0). A rule with a driver role never applies to a variant OncoKB lists, even one
+without a Gain or Loss, as in the original. Switching all of them on, in
+`exact` mode, reproduces `build_mutant_profile` exactly (AC-1).
 
 **RU-8 Storage.** Rules live in `rules.yaml` in the workspace, human-readable
-and versionable. A rule added to the file outside the workbench loads as
-`pending`.
+and versionable. A rule is **active** only once accepted. Acceptance is a digest
+of what the rule does (its value and conditions, not its name, request text or
+on/off switch), kept in a sidecar `rules.accepted.json`. A rule added to the
+file outside the workbench, or whose value or conditions are changed there,
+loads as `pending`; a pending rule is never run. Ready-made rules count as
+accepted while they match what the code ships. Anyone who can edit the sidecar
+can accept a rule, so only the workbench is to write it (WB-5).
 
 **RU-9 Preview.** Before any run, the preview reports, against the current
 active set: patients and genes each rule changes, the resulting node changes,
@@ -376,7 +403,9 @@ OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
    a sentence with a model whose answer may differ. (RU-1 to RU-3.)
 8. **Conflicts.** **Decided:** Tier 1 wins, Tier 2 fills blanks, 0 beats 1
    within Tier 2, not configurable. The draft's plain "0 wins" would let a
-   user's rule silently overturn a curated call. (Draft OQ-6.)
+   user's rule silently overturn a curated call. Refined while building M1:
+   Tier 1 wins per variant, not per gene, and a mutation value beats copy
+   number (RU-6), to match the original. (Draft OQ-6.)
 9. **Granularity.** **Decided:** rules only, no per-patient overrides, which
    would amount to tuning individual patients by hand. (Draft OQ-5.)
 10. **Provenance at two levels.** **Decided:** gene calls and node calls are
@@ -405,16 +434,20 @@ OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
     as pending. Recorded as a guard against accidents, not a security boundary.
 18. **Build order.** **Decided:** engine and tests first, window second. There
     is no point painting a graph before the calls behind it are provably right.
-19. **Validation cohort.** **Decided:** the prostate model and TCGA data already
-    in `test_data/`. The BRAF data is not in this repository and is not a
-    dependency.
+19. **Validation cohort.** **Decided (amended 2026-12-22):** parity is proven on
+    the Fumia2013 fixtures in `tests/data/profile/omics`, whose expected
+    profiles were produced by the original's own R code. The prostate cohort
+    in `test_data/` has no OncoKB or driver tables, so it serves only as a
+    smoke test of Tier 2 on real mutations. The BRAF data is not in this
+    repository and is not a dependency.
 
 ## Acceptance criteria
 
-- **AC-1:** with the ready-made Tier 2 rules switched on and the same OncoKB,
-  driver and symbol tables, the engine reproduces `build_mutant_profile`'s
-  profile exactly, on the prostate cohort. This checks the engine against code
-  already validated for parity with the original (`docs/profile-parity.md`).
+- **AC-1:** with the ready-made Tier 2 rules switched on, `exact` OncoKB
+  matching and the same tables, the engine reproduces the original's own R
+  output for mutations, for copy number, and for both, on the Fumia2013
+  fixtures. Every ready-made rule must be needed: dropping one breaks it.
+  (Met by `tests/test_profile_interpret.py`.)
 - **AC-2:** with Tier 1 only, every call traces to an OncoKB entry, and the
   exact/general split is reported.
 - **AC-3:** switching a rule and rerunning changes only the patients the

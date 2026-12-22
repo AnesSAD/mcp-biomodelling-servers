@@ -331,3 +331,13 @@ def test_files_with_no_patient_in_common_are_explained(model, mapping, tmp_path)
 def test_some_input_file_is_needed(model, mapping):
     with pytest.raises(ValueError, match="mutations_path, cna_path"):
         interpret(model, mapping=mapping, rules=[])
+
+
+def test_an_empty_oncokb_table_is_not_an_error(model, mapping, tmp_path):
+    maf, table = write_inputs(tmp_path, [("PTEN", "P1", "Missense_Mutation", "R130G")], [])  # header only
+    cna = write_cna(tmp_path, [("TP53", 2)])
+
+    result = interpret(model, mapping=mapping, rules=[], mutations_path=maf, cna_path=cna, oncokb_path=table)
+
+    assert result.calls.empty
+    assert result.profile.frame.isna().all().all()

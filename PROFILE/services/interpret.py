@@ -37,6 +37,7 @@ class Interpretation:
     profile: Profile
     calls: pd.DataFrame  # one row per candidate call: patient, gene, rule_id, tier, value, applied
     warnings: list[str]
+    gene_table: pd.DataFrame  # patients x genes, 0/1/NaN, before the genes are aggregated to nodes
 
 
 def _matches(
@@ -91,7 +92,7 @@ def _oncokb_calls(
     change = frame[protein].fillna("NA").str.strip()
     if protein == "HGVSp_Short":
         change = change.str.removeprefix("p.")
-    effect = (frame["gene"] + "_" + change).map(oncokb)
+    effect = (frame["gene"] + "_" + change).map(oncokb).astype("object")
     source = pd.Series("oncokb", index=frame.index)
     if general:
         variant = frame["Variant_Classification"].fillna("").str.strip()
@@ -99,7 +100,7 @@ def _oncokb_calls(
             ("Truncating Mutations", "oncokb_truncating", variant.isin(TRUNCATING)),
             ("Oncogenic Mutations", "oncokb_oncogenic", variant != "Silent"),
         ):
-            wider = (frame["gene"] + "_" + entry).map(oncokb).where(eligible)
+            wider = (frame["gene"] + "_" + entry).map(oncokb).astype("object").where(eligible)
             use = effect.isna() & wider.notna()
             effect = effect.where(~use, wider)
             source = source.where(~use, rule_id)
@@ -179,7 +180,7 @@ def _copy_number_calls(
     if oncokb is not None and oncokb_matching == "with_general_entries":
         for level, entry, rule_id in ((2, "Amplification", "oncokb_amplification"), (-2, "Deletion", "oncokb_deletion")):
             rows = long[long["level"] == level]
-            effect = (rows["gene"] + "_" + entry).map(oncokb)
+            effect = (rows["gene"] + "_" + entry).map(oncokb).astype("object")
             value = pd.Series(np.nan, index=rows.index)
             for word, number in (("Loss", 0.0), ("Gain", 1.0)):
                 value[effect.str.contains(word, regex=False, na=False).astype(bool)] = number
@@ -296,4 +297,4 @@ def interpret(
         columns=[str(c) for c in table.columns],
         values=table.to_numpy(dtype=float),
     )
-    return Interpretation(profile=build_profile(name, "mutants", raw, model, mapping), calls=calls, warnings=warnings)
+    return Interpretation(profile=build_profile(name, "mutants", raw, model, mapping), calls=calls, warnings=warnings, gene_table=table)

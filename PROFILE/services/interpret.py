@@ -41,7 +41,7 @@ class Interpretation:
 
 
 def _matches(
-    rule: Rule, frame: pd.DataFrame, roles: dict[str, set[str]], listed: pd.Series
+    rule: Rule, frame: pd.DataFrame, roles: dict[str, set[str]], listed: pd.Series, change: pd.Series | None
 ) -> pd.Series:
     hit = pd.Series(True, index=frame.index)
     variant = frame["Variant_Classification"].fillna("").str.strip()
@@ -51,6 +51,8 @@ def _matches(
         hit &= variant.isin(rule.variant_classes)
     if rule.except_variant_classes:
         hit &= ~variant.isin(rule.except_variant_classes)
+    if rule.protein_changes:
+        hit &= change.isin({item.removeprefix("p.") for item in rule.protein_changes})
     if rule.predictions:
         predicted = pd.Series(False, index=frame.index)
         for item in rule.predictions:
@@ -136,6 +138,9 @@ def _mutation_calls(
     patients = sorted(set(frame["sample"]))
     frame = frame[frame["gene"].isin(genes)]
 
+    change = None
+    if protein is not None:
+        change = frame[protein].fillna("").str.strip().str.removeprefix("p.")
     pieces = []
     listed = pd.Series(False, index=frame.index)
     if oncokb is not None:
@@ -149,7 +154,13 @@ def _mutation_calls(
         if rule.driver_role is not None and drivers is None:
             warnings.append(f"Rule {rule.id!r} needs a driver table (drivers_path) and made no calls without one.")
             continue
-        hit = frame[_matches(rule, frame, roles, listed)]
+        if rule.protein_changes and change is None:
+            warnings.append(
+                f"Rule {rule.id!r} needs a protein change column ({' or '.join(PROTEIN_CHANGE_COLUMNS)}) "
+                "and made no calls without one."
+            )
+            continue
+        hit = frame[_matches(rule, frame, roles, listed, change)]
         pieces.append(_calls(hit, rule.id, 2, pd.Series(float(rule.value), index=hit.index)))
     calls = pd.concat(pieces, ignore_index=True) if pieces else _calls(frame.iloc[0:0], "", 2, pd.Series(dtype=float))
 

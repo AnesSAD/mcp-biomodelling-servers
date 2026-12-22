@@ -183,3 +183,25 @@ def test_every_rule_is_written_the_same_way_whatever_its_fields(tmp_path):
     save_rules(path, ready_made_rules())
 
     assert "{" not in path.read_text()  # even a rule with only simple fields is a block, not a one-liner
+
+
+def test_protein_changes_are_kept_and_part_of_what_a_rule_does(tmp_path):
+    path = tmp_path / "rules.yaml"
+    rule = replace(LOSS_IN_SUPPRESSORS, id="braf", genes=("BRAF",), variant_classes=(), protein_changes=("V600E",))
+    save_rules(path, [rule])
+    accept_rules(path, ["braf"])
+    assert by_id(load_rules(path))["braf"] == rule
+
+    path.write_text(path.read_text().replace("V600E", "V600K"))
+
+    assert by_id(load_rules(path))["braf"].status == "pending"  # a different change is a different rule
+
+
+def test_a_copy_number_rule_cannot_name_protein_changes(tmp_path):
+    path = tmp_path / "rules.yaml"
+    path.write_text(
+        "rules:\n- id: bad\n  name: Bad\n  value: 1\n  copy_number: 2\n  protein_changes: [V600E]\n"
+    )
+
+    with pytest.raises(ValueError, match="copy-number rule"):
+        load_rules(path)

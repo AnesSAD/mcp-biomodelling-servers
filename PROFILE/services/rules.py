@@ -39,6 +39,7 @@ class Rule:
     genes: tuple[str, ...] = ()
     variant_classes: tuple[str, ...] = ()
     except_variant_classes: tuple[str, ...] = ()
+    protein_changes: tuple[str, ...] = ()  # exact changes, e.g. "V600E"; the "p." prefix does not matter
     predictions: tuple[str, ...] = ()  # "SIFT:deleterious", "PolyPhen:damaging": any one matches
     driver_role: str | None = None  # "oncogene" or "tumour_suppressor", from a driver table
     copy_number: int | None = None  # GISTIC level (2 or -2): the rule then reads copy number, not variants
@@ -98,6 +99,7 @@ def rule_digest(rule: Rule) -> str:
         "genes": sorted(rule.genes),
         "variant_classes": sorted(rule.variant_classes),
         "except_variant_classes": sorted(rule.except_variant_classes),
+        "protein_changes": sorted(rule.protein_changes),
         "predictions": sorted(rule.predictions),
         "driver_role": rule.driver_role,
         "copy_number": rule.copy_number,
@@ -124,11 +126,11 @@ def _read_accepted(path: Path) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 _FILE_FIELDS = (
-    "id", "name", "value", "genes", "variant_classes", "except_variant_classes", "predictions",
-    "driver_role", "copy_number", "enabled", "author", "request",
+    "id", "name", "value", "genes", "variant_classes", "except_variant_classes", "protein_changes",
+    "predictions", "driver_role", "copy_number", "enabled", "author", "request",
 )
 _IGNORED_FIELDS = ("status", "tier")  # read, never trusted
-_LIST_FIELDS = ("genes", "variant_classes", "except_variant_classes", "predictions")
+_LIST_FIELDS = ("genes", "variant_classes", "except_variant_classes", "protein_changes", "predictions")
 
 
 def _strings(rule_id: str, field: str, value) -> tuple[str, ...]:
@@ -151,10 +153,13 @@ def _check(rule: Rule) -> None:
     if rule.copy_number is not None:
         if rule.copy_number not in COPY_NUMBER_LEVELS:
             raise ValueError(f"{where}: copy_number must be 2 or -2 (got {rule.copy_number!r}).")
-        if rule.variant_classes or rule.except_variant_classes or rule.predictions or rule.driver_role:
+        if (
+            rule.variant_classes or rule.except_variant_classes or rule.protein_changes
+            or rule.predictions or rule.driver_role
+        ):
             raise ValueError(
                 f"{where}: a copy-number rule reads copy number, so variant_classes, "
-                "except_variant_classes, predictions and driver_role do not apply."
+                "except_variant_classes, protein_changes, predictions and driver_role do not apply."
             )
 
 

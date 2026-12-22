@@ -127,13 +127,16 @@ came from, and a condition expressed as fields:
 | Genes | a list of HUGO symbols | any gene of the model |
 | Variant classes | a list, e.g. `Nonsense_Mutation` | any class |
 | Except variant classes | a list, e.g. `Silent` | no exclusion |
-| Protein change | an exact change, e.g. `V600E` | any change |
+| Protein changes | a list of exact changes, e.g. `V600E`; a leading `p.` does not matter | any change |
 | Prediction | `SIFT:deleterious`, `PolyPhen:damaging` | any prediction |
 | Driver role | `oncogene`, `tumour_suppressor` (from a 20/20+ table) | any role |
 | Copy number | GISTIC `2` (amplification) or `-2` (deep deletion) | a variant rule |
 | **Sets the gene to** | `0` or `1` | — (required) |
 
-Every filled field must match. A rule with a copy-number level reads copy
+A list matches when any one of its items does; every filled field must match. A
+rule that names protein changes needs a protein change column in the mutation
+file (`MA:protein.change` or `HGVSp_Short`) and says so, with no calls, when
+there is none. A rule with a copy-number level reads copy
 number and never variants, so it cannot carry variant fields. Disjunction is
 expressed by writing several rules. There is no expression language and no user-supplied code.
 

@@ -15,7 +15,7 @@ from PROFILE.services.interpret import interpret
 from PROFILE.services.model import load_model
 from PROFILE.services.omics import build_mutant_profile
 from PROFILE.services.profiles import read_mapping
-from PROFILE.services.rules import ready_made_rules
+from PROFILE.services.rules import Rule, ready_made_rules
 
 DATA = Path(__file__).parent / "data" / "profile"
 OMICS = DATA / "omics"
@@ -341,3 +341,66 @@ def test_an_empty_oncokb_table_is_not_an_error(model, mapping, tmp_path):
 
     assert result.calls.empty
     assert result.profile.frame.isna().all().all()
+
+
+# ---------------------------------------------------------------------------
+# Rules on an exact protein change
+# ---------------------------------------------------------------------------
+
+
+def braf_v600e(**changes):
+    return Rule(
+        id="braf_v600e", name="BRAF V600E is an activation", value=1, genes=("BRAF",),
+        protein_changes=("V600E",), enabled=True, **changes,
+    )
+
+
+def test_a_rule_can_name_an_exact_protein_change(model, mapping, tmp_path):
+    maf, _ = write_inputs(
+        tmp_path,
+        [
+            ("BRAF", "P1", "Missense_Mutation", "V600E"),
+            ("BRAF", "P2", "Missense_Mutation", "V600K"),  # another change in the same gene
+            ("RAF1", "P3", "Missense_Mutation", "V600E"),  # the same change in another gene
+        ],
+        [],
+    )
+
+    result = interpret(model, mapping=mapping, rules=[braf_v600e()], mutations_path=maf)
+
+    assert result.profile.frame["Raf"].dropna().to_dict() == {"P1": 1.0}
+    assert result.calls["patient"].tolist() == ["P1"]
+
+
+def test_the_p_prefix_of_hgvs_changes_does_not_matter(model, mapping, tmp_path):
+    maf = tmp_path / "mutations.txt"
+    maf.write_text(
+        "Hugo_Symbol\tTumor_Sample_Barcode\tVariant_Classification\tHGVSp_Short\n"
+        "BRAF\tP1\tMissense_Mutation\tp.V600E\n"
+    )
+    rule = replace(braf_v600e(), protein_changes=("p.V600E",))  # written either way
+
+    result = interpret(model, mapping=mapping, rules=[rule], mutations_path=maf)
+
+    assert result.profile.frame["Raf"].to_dict() == {"P1": 1.0}
+
+
+def test_every_filled_field_must_match_with_a_protein_change(model, mapping, tmp_path):
+    maf, _ = write_inputs(tmp_path, [("BRAF", "P1", "Missense_Mutation", "V600E")], [])
+    rule = replace(braf_v600e(), variant_classes=("Silent",))
+
+    result = interpret(model, mapping=mapping, rules=[rule], mutations_path=maf)
+
+    assert result.calls.empty
+
+
+def test_a_protein_change_rule_says_so_when_the_file_has_no_such_column(model, mapping, tmp_path):
+    maf = tmp_path / "mutations.txt"
+    maf.write_text(
+        "Hugo_Symbol\tTumor_Sample_Barcode\tVariant_Classification\nBRAF\tP1\tMissense_Mutation\n"
+    )
+
+    result = interpret(model, mapping=mapping, rules=[braf_v600e()], mutations_path=maf)
+
+    assert result.calls.empty
+    assert any("braf_v600e" in w and "protein change column" in w for w in result.warnings)

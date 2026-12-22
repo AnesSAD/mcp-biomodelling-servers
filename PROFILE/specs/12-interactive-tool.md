@@ -1,6 +1,6 @@
 # 12 — Interpretation rules and the workbench
 
-Status: Accepted (2026-12-21)
+Status: Accepted (2026-12-21); Tier 1 sources amended 2026-12-22 (RU-5)
 
 ## Purpose
 
@@ -144,7 +144,7 @@ request, the agent says which part it cannot express and offers the nearest
 expressible rule. Splitting one request into several rules is allowed, each
 shown to the user.
 
-**RU-4 Tier 1 is OncoKB.** With an OncoKB annotated-variants table supplied,
+**RU-4 Tier 1 is OncoKB.** When OncoKB annotations are available (RU-5),
 Tier 1 calls are produced by matching, in order:
 
 1. the exact protein change (`BRAF_V600E`), as `read_oncokb` already keys them;
@@ -158,9 +158,28 @@ gives no call. The general entries are a correction: the current exact-match
 key can never match them, so Tier 1 would otherwise cover less than it appears
 to. The preview reports exact and general matches separately.
 
-**RU-5 Tier 1 may be absent.** The OncoKB table needs a registered download and
-is not shipped. Without it the workbench runs with Tier 1 empty, says so, and
-marks every run "no curated base".
+**RU-5 Where Tier 1 comes from, and when it is absent.** OncoKB needs a
+registered download or token and nothing is shipped. The source is chosen in
+this order:
+
+1. **A table**: the user supplies an OncoKB annotated-variants file. Offline
+   and reproducible; it wins when both are available.
+2. **The API**: a token found in an environment variable, never in a tool
+   argument. The engine queries OncoKB only for the *distinct* variants of the
+   cohort that fall on the model's genes, so no patient ID leaves the machine.
+   The answers are saved in the workspace as an annotations file with its
+   checksum and the OncoKB data version, and runs replay from that file, not
+   from the API, so results do not drift as OncoKB is updated.
+3. **Neither**: Tier 1 is empty and the calls come from Tier 2 alone. The
+   workbench says so, marks every run "no curated base", and points out that
+   the ready-made Tier 2 rules (RU-7) are off by default. It does not switch
+   them on for the user.
+
+The token is never written to `rules.yaml`, a run record, an export, a log or a
+tool output. If an API lookup fails (bad token, rate limit, network), the run
+does not start with a partial Tier 1: the user is told, and may choose
+explicitly to continue on Tier 2 alone. Each run records its Tier 1 source:
+`table`, `api` or `none`.
 
 **RU-6 Conflicts.** Tier 1 always wins; Tier 2 fills its blanks only. Within
 Tier 2, 0 beats 1, as `build_mutant_profile` already does when several variants
@@ -244,7 +263,8 @@ nothing leaves the machine.
 
 **RN-2 Record.** A run records: the full active rule set, the model revision,
 the checksum of every input file (mutations, copy number, OncoKB, drivers,
-symbols, RNA), the simulation settings, the seed, the treatment, the output
+symbols, RNA), the Tier 1 source and, for the API, the saved annotations file
+and OncoKB data version, the simulation settings, the seed, the treatment, the output
 nodes, the timestamp, and whether the user or the agent started it. Sessions
 are in memory only (`session_manager.py`), so the workspace, not the session,
 is what survives a restart.
@@ -344,7 +364,8 @@ OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
 5. **Tier 1 source.** **Decided:** OncoKB, for mutations and copy number alike.
    OncoKB annotates genes rather than models, so it is the one curated base that
    stays generic. General entries are matched as well as exact changes (RU-4).
-   Tier 1 may be absent (RU-5). The earlier proposal to freeze a published
+   Tier 1 comes from a table or the
+   OncoKB API, and falls through to Tier 2 when neither is available (RU-5). The earlier proposal to freeze a published
    authors' profile as the base is rejected: it only works for a cohort that has
    one. (Draft OQ-3.)
 6. **The faithful port.** **Decided:** `build_mutant_profile` is unchanged. Its
@@ -426,13 +447,14 @@ OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
 - Per-patient manual overrides, editable RNA settings, configurable conflict
   policy.
 - Multiple users, authentication, remote or hosted deployment.
-- Downloading OncoKB, driver, mutation or expression data: all are supplied by
-  the user.
+- Downloading driver, mutation or expression data: all are supplied by the
+  user. OncoKB is the one exception, queried through its API for distinct
+  variants only (RU-5).
 
 ## Prerequisites
 
 - Release 2.7.0: the PROFILE plugin works only once it is on PyPI. Upstream
   released 2.6.0 without PROFILE, and PyPI does not reuse version numbers.
   This spec's work follows it.
-- An OncoKB annotated-variants table for a real Tier 1. Whether one is at hand
-  is unresolved; RU-5 keeps M1 testable without it.
+- An OncoKB annotated-variants table or API token for a real Tier 1. Whether
+  either is at hand is unresolved; RU-5 keeps M1 testable without them.

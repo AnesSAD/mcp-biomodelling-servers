@@ -431,7 +431,8 @@ OQ-1 to OQ-14 are all answered below or dropped with their BRAF framing.
 
 ## Prerequisites
 
-- Release 2.6.0: the PROFILE plugin works only once it is on PyPI (CLAUDE.md).
+- Release 2.7.0: the PROFILE plugin works only once it is on PyPI. Upstream
+  released 2.6.0 without PROFILE, and PyPI does not reuse version numbers.
   This spec's work follows it.
 - An OncoKB annotated-variants table for a real Tier 1. Whether one is at hand
   is unresolved; RU-5 keeps M1 testable without it.
